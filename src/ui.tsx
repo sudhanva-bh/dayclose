@@ -37,13 +37,13 @@ export function SectionTitle({ title, children }: { title: string; children?: Re
   return <div className="section-title"><h2>{title}</h2>{children}</div>
 }
 
-export function ActionDialog({ title, onClose, busy = false, children }: {
-  title: string; onClose: () => void; busy?: boolean; children: ReactNode
+export function ActionDialog({ title, onClose, busy = false, className, children }: {
+  title: string; onClose: () => void; busy?: boolean; className?: string; children: ReactNode
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   useEffect(() => { dialog.current?.showModal() }, [])
-  return <dialog className="action-dialog" ref={dialog} aria-labelledby={titleId} onClose={onClose}
+  return <dialog className={className ? `action-dialog ${className}` : 'action-dialog'} ref={dialog} aria-labelledby={titleId} onClose={onClose}
     onCancel={event => { if (busy) event.preventDefault() }}>
     <header><h2 id={titleId}>{title}</h2><button type="button" className="icon-button" disabled={busy}
       aria-label="Close dialog" onClick={() => dialog.current?.close()}><X size={18} /></button></header>

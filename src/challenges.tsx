@@ -1,19 +1,19 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, Plus, Shield, Target } from 'lucide-react'
+import { ArrowRight, CalendarCheck, CalendarDays, Flame, Hourglass, Plus, Shield, Sprout, Sunrise } from 'lucide-react'
 import { api, message } from './api'
 import { durationLabel, formatDay, shiftDay } from './model'
 import type { Challenge, ChallengeInput, Group, GroupChallenge, GroupChallengeMode } from './model'
 import { useSocial } from './social'
-import { Empty, Notice, PageHeading, SectionTitle } from './ui'
+import { ActionDialog, Empty, Notice, PageHeading, SectionTitle } from './ui'
 
 const presets = [
-  { title: 'Five-hour week', cap: 300, days: 7 },
-  { title: 'Three-hour day', cap: 180, days: 1 },
-  { title: 'Two-day reset', cap: 240, days: 2 },
-  { title: 'Three-day reset', cap: 240, days: 3 },
-  { title: 'Four-hour week', cap: 240, days: 7 },
-  { title: 'Two-week steady streak', cap: 300, days: 14 },
+  { title: 'Five-hour week', cap: 300, days: 7, icon: CalendarDays, tone: 'sage' },
+  { title: 'Three-hour day', cap: 180, days: 1, icon: Hourglass, tone: 'ochre' },
+  { title: 'Two-day reset', cap: 240, days: 2, icon: Sunrise, tone: 'peach' },
+  { title: 'Three-day reset', cap: 240, days: 3, icon: Sprout, tone: 'sage' },
+  { title: 'Four-hour week', cap: 240, days: 7, icon: CalendarCheck, tone: 'blue' },
+  { title: 'Two-week steady streak', cap: 300, days: 14, icon: Flame, tone: 'peach' },
 ]
 
 function challengeDays(start: string, end: string) {
@@ -41,8 +41,8 @@ function ChallengeProgress({ item, today }: { item: Challenge | GroupChallenge; 
   </article>
 }
 
-function ChallengeBuilder({ today, initial, group, memberCount = 0, onCreated }: {
-  today: string; initial?: typeof presets[number]; group?: Group; memberCount?: number; onCreated: () => void
+function ChallengeBuilder({ today, initial, group, memberCount = 0, onCreated, onClose }: {
+  today: string; initial?: typeof presets[number]; group?: Group; memberCount?: number; onCreated: () => void; onClose?: () => void
 }) {
   const [title, setTitle] = useState(initial?.title ?? '')
   const [description, setDescription] = useState('')
@@ -56,7 +56,7 @@ function ChallengeBuilder({ today, initial, group, memberCount = 0, onCreated }:
   const latest = shiftDay(today, 365)
   const endLimit = [shiftDay(start, 30), latest].sort()[0]
   const capLimit = 4320 * (group && mode === 'combined' ? Math.max(1, memberCount) : 1)
-  return <form className="social-form" onSubmit={async event => {
+  const form = <form className="social-form" onSubmit={async event => {
     event.preventDefault()
     setBusy(true)
     setError('')
@@ -65,7 +65,7 @@ function ChallengeBuilder({ today, initial, group, memberCount = 0, onCreated }:
       const input: ChallengeInput = { title, description, start, end, cap: Number(cap) }
       if (group) await api.createGroupChallenge(group.id, mode, input)
       else await api.createPersonalChallenge(input)
-      setStatus(group ? 'Group challenge created.' : 'Personal challenge created.')
+      if (group) setStatus('Group challenge created.')
       onCreated()
     } catch (error) { setError(message(error)) }
     finally { setBusy(false) }
@@ -93,51 +93,58 @@ function ChallengeBuilder({ today, initial, group, memberCount = 0, onCreated }:
     {error && <Notice error>{error}</Notice>}
     {status && <Notice>{status}</Notice>}
   </form>
+  return onClose ? <ActionDialog title="New personal challenge" busy={busy} onClose={onClose} className="challenge-dialog">
+    {form}
+  </ActionDialog> : form
 }
 
 export function ChallengesPage({ today }: { today: string }) {
-  const builder = useRef<HTMLElement>(null)
   const { data, error, reload } = useSocial(api.personalChallenges, 12_000)
-  const [preset, setPreset] = useState<typeof presets[number]>()
-  const [draftKey, setDraftKey] = useState(0)
+  const [draft, setDraft] = useState<typeof presets[number] | 'custom' | null>(null)
+  const [created, setCreated] = useState(false)
   const [showFinished, setShowFinished] = useState(false)
   const items = data?.filter(item => (item.status !== 'active') === showFinished)
 
-  function choose(next?: typeof presets[number]) {
-    setPreset(next)
-    setDraftKey(key => key + 1)
-    builder.current?.scrollIntoView({ block: 'start' })
+  function choose(next: typeof presets[number] | 'custom') {
+    setCreated(false)
+    setDraft(next)
   }
 
   return <>
-    <PageHeading title="Challenges" action={<button type="button" className="button primary" onClick={() => choose()}><Plus size={18} /> Custom challenge</button>}>
+    <PageHeading title="Challenges" action={<button type="button" className="button primary" aria-haspopup="dialog"
+      onClick={() => choose('custom')}><Plus size={18} /> Custom challenge</button>}>
       Set a private screen-time challenge for yourself.
     </PageHeading>
     <section className="challenge-presets" aria-labelledby="preset-title">
       <h2 id="preset-title">Challenge presets</h2>
       <div className="preset-grid">{presets.map(item => <button type="button" className="panel preset-card"
-        key={item.title} onClick={() => choose(item)}>
-        <span className="spread-icon"><Target size={18} /></span>
+        key={item.title} aria-haspopup="dialog" onClick={() => choose(item)}>
+        <span className="preset-card-top" aria-hidden="true">
+          <span className={`preset-icon preset-icon-${item.tone}`}><item.icon size={27} strokeWidth={1.65} /></span>
+          <ArrowRight className="preset-arrow" size={18} />
+        </span>
         <span><strong>{item.title}</strong><small>Under {durationLabel(item.cap)}/day · {item.days} {item.days === 1 ? 'day' : 'days'}</small></span>
-        <ArrowRight size={16} />
       </button>)}</div>
     </section>
-    <div className="challenge-workspace">
-      <section className="panel social-panel" id="builder" ref={builder}>
-        <SectionTitle title="Personal challenge builder" />
-        <ChallengeBuilder key={draftKey} today={today} initial={preset} onCreated={() => { setShowFinished(false); reload() }} />
-      </section>
-      <section className="panel social-panel">
-        <SectionTitle title="Your personal challenges" />
+    <section className="personal-challenges">
+      <SectionTitle title="Your challenges">
         <div className="segmented" role="group" aria-label="Challenge status">
           <button type="button" aria-pressed={!showFinished} onClick={() => setShowFinished(false)}>Active & upcoming</button>
           <button type="button" aria-pressed={showFinished} onClick={() => setShowFinished(true)}>Finished</button>
         </div>
-        {error ? <Notice error>{error}</Notice> : !items ? <Notice>Loading challenges…</Notice> :
-          items.length ? <div className="challenge-list">{items.map(item => <ChallengeProgress key={item.id} item={item} today={today} />)}</div>
-            : <Empty>No {showFinished ? 'finished' : 'active or upcoming'} personal challenges.</Empty>}
-      </section>
-    </div>
+      </SectionTitle>
+      {created && <Notice>Personal challenge created.</Notice>}
+      {error ? <Notice error>{error}</Notice> : !items ? <Notice>Loading challenges…</Notice> :
+        items.length ? <div className="challenge-list">{items.map(item => <ChallengeProgress key={item.id} item={item} today={today} />)}</div>
+          : <Empty>No {showFinished ? 'finished' : 'active or upcoming'} challenges.</Empty>}
+    </section>
+    {draft && <ChallengeBuilder today={today} initial={draft === 'custom' ? undefined : draft}
+      onClose={() => setDraft(null)} onCreated={() => {
+        setDraft(null)
+        setCreated(true)
+        setShowFinished(false)
+        reload()
+      }} />}
   </>
 }
 
