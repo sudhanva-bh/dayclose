@@ -79,13 +79,34 @@ export function streaks(posts: Pick<Post, 'day' | 'qualifies'>[], today: string,
   return { current, longest }
 }
 
+const months = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec']
+const monthPattern = 'Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?'
+const datePattern = new RegExp(`\\b(?:(\\d{1,2})\\s+(${monthPattern})|(${monthPattern})\\s+(\\d{1,2}))(?:,?\\s+(\\d{4}))?\\b`, 'i')
+
+function screenshotDateParts(hint: string) {
+  const match = hint.match(datePattern)
+  if (!match) return null
+  return { month: months.indexOf((match[2] ?? match[3]).slice(0, 3).toLowerCase()) + 1,
+    day: Number(match[1] ?? match[4]), year: match[5] ? Number(match[5]) : null }
+}
+
 export function dateHintMatches(hint: string, day: string) {
-  const date = new Date(day + 'T12:00:00Z')
-  const month = new Intl.DateTimeFormat('en', { month: 'short', timeZone: 'UTC' }).format(date)
-  const specific = hint.match(/\b(\d{1,2})\s+([A-Za-z]{3,})\b|\b([A-Za-z]{3,})\s+(\d{1,2})\b/)
-  if (!specific) return true
-  const name = (specific[2] ?? specific[3]).slice(0, 3).toLowerCase()
-  if (!['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].includes(name)) return true
-  const number = specific[1] ?? specific[4]
-  return name === month.toLowerCase() && Number(number) === date.getUTCDate()
+  const parts = screenshotDateParts(hint)
+  if (!parts) return true
+  const [year, month, date] = day.split('-').map(Number)
+  return parts.month === month && parts.day === date && (parts.year === null || parts.year === year)
+}
+
+export function detectedReportDay(hint: string, today: string) {
+  const parts = screenshotDateParts(hint)
+  if (!parts) return null
+  const latestYear = Number(today.slice(0, 4))
+  const start = parts.year ?? latestYear
+  const end = parts.year ?? Math.max(1, latestYear - 8)
+  for (let year = start; year >= end && year >= 1; year--) {
+    const day = [String(year).padStart(4, '0'), String(parts.month).padStart(2, '0'), String(parts.day).padStart(2, '0')].join('-')
+    const date = new Date(day + 'T12:00:00Z')
+    if (day <= today && Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day) return day
+  }
+  return null
 }

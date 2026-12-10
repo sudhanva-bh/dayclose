@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { createClient } from '@supabase/supabase-js'
 import type { ChatMessage, Draft, Feed } from '../src/model'
+import { detectedReportDay, formatDay, shiftDay } from '../src/model'
 
 const sample = 'examples/IMG-20261205-WA0001.jpg'
 const password = 'local-test-only-1234'
@@ -143,4 +144,55 @@ test('profile check-ins stay private until shared and group members can chat', a
     await a.close()
     await b.close()
   }
+})
+
+test('moves a mismatched screenshot, preserves its total, and shows history in the dashboard', async ({ page }, testInfo) => {
+  test.skip(!existsSync('.env.local') || !existsSync(sample), 'Requires local Supabase and the sample screenshots.')
+  await page.goto('/')
+  await register(page, 'Nina')
+  await expect(page.getByRole('heading', { name: 'Hi, Nina.' })).toBeVisible()
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Check in' }).click()
+  const input = page.getByLabel('Reporting date')
+  const today = (await input.getAttribute('max'))!
+  const target = detectedReportDay('Yesterday, 4 December', today)!
+  const source = today === target ? shiftDay(today, -1) : today
+  await input.fill(source)
+  await page.getByLabel('Choose Phone screenshot').setInputFiles(sample)
+  const move = page.getByRole('button', { name: `Move to ${formatDay(target, { month: 'long', day: 'numeric', year: 'numeric' })}` })
+  await expect(move).toBeEnabled({ timeout: 30_000 })
+  await move.click()
+  await expect(input).toHaveValue(target)
+  await expect(page.getByLabel('Screen time in minutes')).toHaveValue('629')
+  await expect(page.getByText('Screenshot moved here. Review the total before saving.')).toBeVisible()
+  await page.getByRole('button', { name: 'Save to profile' }).click()
+  await expect(page.getByRole('heading', { name: 'Your profile' })).toBeVisible()
+  await expect(page.getByText('10h 29m').last()).toBeVisible()
+  if (today.slice(0, 7) === target.slice(0, 7)) {
+    await expect(page.getByRole('link', { name: new RegExp(`^${formatDay(target)}, (On time|Saved late)$`) })).toBeVisible()
+    await page.getByRole('button', { name: 'Screen time', exact: true }).click()
+    await expect(page.getByRole('link', { name: `${formatDay(target)}, 10h 29m` }).last()).toBeVisible()
+  }
+
+  await page.goto(`/check-in?day=${source}`)
+  await expect(page.getByText('0 of 3 attached')).toBeVisible()
+  await page.getByLabel('Choose Phone screenshot').setInputFiles(sample)
+  await expect(move).toBeEnabled({ timeout: 30_000 })
+  await move.click()
+  await expect(page.getByRole('alert').filter({ hasText: 'already exists' })).toBeVisible()
+  await expect(input).toHaveValue(source)
+  await expect(page.getByText('1 of 3 attached')).toBeVisible()
+
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Your progress' })).toBeVisible()
+  await page.getByRole('button', { name: '30 days' }).click()
+  await expect(page.getByLabel('Screen time over the last 30 days')).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await page.getByRole('button', { name: 'Switch to light theme' }).click()
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click()
+  await page.screenshot({ path: testInfo.outputPath('dark-dashboard-desktop.png'), fullPage: true })
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.screenshot({ path: testInfo.outputPath('dark-dashboard-mobile.png'), fullPage: true })
 })

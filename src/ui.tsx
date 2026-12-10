@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowDownRight, ArrowRight, CalendarDays, Check, ChevronLeft, ChevronRight, Flame, Image, Laptop, Plus, Smartphone, Tablet, X } from 'lucide-react'
 import { api, message } from './api'
+import { periodStats } from './metrics'
 import { durationLabel, formatDay, postTotal, shiftDay, slotLabels } from './model'
 import type { Post, Slot } from './model'
 
@@ -53,29 +54,31 @@ export function DayControl({ value, max, change }: { value: string; max: string;
 }
 
 export function WeekChart({ posts, today }: { posts: Post[]; today: string }) {
-  const days = Array.from({ length: 7 }, (_, index) => {
-    const day = shiftDay(today, index - 6)
-    const post = posts.find(candidate => candidate.day === day)
-    return { day, minutes: post ? postTotal(post) : null }
-  })
-  const values = days.flatMap(day => day.minutes === null ? [] : [day.minutes])
-  const average = values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : null
+  const [range, setRange] = useState(7)
+  const { series, average, change, count } = periodStats(posts, today, range)
+  const values = series.flatMap(day => day.minutes === null ? [] : [day.minutes])
   const max = Math.max(60, ...values)
   return <section className="panel week-panel">
-    <SectionTitle title="Your last 7 days"><span className="tag quiet">Summed device time</span></SectionTitle>
+    <SectionTitle title="Screen time trend"><div className="segmented" role="group" aria-label="Screen time range">
+      <button aria-pressed={range === 7} onClick={() => setRange(7)}>7 days</button>
+      <button aria-pressed={range === 30} onClick={() => setRange(30)}>30 days</button>
+    </div></SectionTitle>
     <div className="week-summary">
       <span className="spread-icon"><ArrowDownRight size={19} /></span>
       <div><strong>{average === null ? '—' : durationLabel(average)}</strong><small>Average per posted day</small></div>
+      {change !== null && <span className="tag quiet trend-change">{change > 0 ? '+' : ''}{change}% vs previous {range} days</span>}
     </div>
-    <div className="week-bars" aria-label="Screen time over the last seven days">
-      {days.map(({ day, minutes }) => <div className="bar-column" key={day}
+    <div className={`week-bars ${range === 30 ? 'month-bars' : ''}`} aria-label={`Screen time over the last ${range} days`}>
+      {series.map(({ day, minutes }, index) => <Link className="bar-column" key={day} to={`/check-in?day=${day}`}
         title={`${formatDay(day)} · ${minutes === null ? 'No check-in' : durationLabel(minutes)}`}
         aria-label={`${formatDay(day)}, ${minutes === null ? 'no check-in' : durationLabel(minutes)}`}>
         <div className="bar-track">{minutes !== null && <div className={`bar-fill ${day === today ? 'latest' : ''}`}
           style={{ height: `${Math.max(5, minutes / max * 100)}%` }} />}</div>
-        <span>{formatDay(day, { weekday: 'short' })}</span>
-      </div>)}
+        {range === 7 && <span>{formatDay(day, { weekday: 'short' })}</span>}
+        {range === 30 && index % 5 === 0 && <span className="month-axis-label">{Number(day.slice(-2))}</span>}
+      </Link>)}
     </div>
+    <p className="chart-caption">{count} of {range} days recorded · Summed device time</p>
   </section>
 }
 

@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
 import type { Session } from '@supabase/supabase-js'
-import { ArrowRight, CalendarDays, Clock3, House, LockKeyhole, ScanLine, Settings as SettingsIcon, UserRound, Users } from 'lucide-react'
+import { ArrowRight, CalendarDays, Clock3, House, LockKeyhole, Moon, ScanLine, Settings as SettingsIcon, Sun, UserRound, Users } from 'lucide-react'
 import { api, client, localAuth, message, supabase } from './api'
 import { Checkin } from './checkin'
 import { localClock, shiftDay } from './model'
@@ -10,12 +10,23 @@ import type { Workspace } from './model'
 import { Groups, Join, Profile, Settings, Today, validDay } from './pages'
 import { Avatar, Notice } from './ui'
 import './style.css'
+import './theme.css'
+
+type Theme = 'dark' | 'light'
+type ThemeControl = { theme: Theme; toggleTheme: () => void }
+
+function ThemeToggle({ theme, toggleTheme }: ThemeControl) {
+  const next = theme === 'dark' ? 'light' : 'dark'
+  return <button type="button" className="icon-button theme-toggle" aria-label={`Switch to ${next} theme`} title={`Switch to ${next} theme`} onClick={toggleTheme}>
+    {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+  </button>
+}
 
 function Brand() {
   return <Link to="/" className="brand"><span className="brand-icon"><Clock3 size={23} strokeWidth={2.15} /></span><span>dayclose<span>.</span></span></Link>
 }
 
-function Login() {
+function Login(themeControl: ThemeControl) {
   const location = useLocation()
   const invite = new URLSearchParams(location.search).get('invite')
   const [email, setEmail] = useState('')
@@ -39,7 +50,7 @@ function Login() {
   }
 
   return <main className="login-screen">
-    <header><Brand /></header>
+    <header className="login-top"><Brand /><ThemeToggle {...themeControl} /></header>
     <div className="login-layout">
       <section className="login-intro">
         <p className="eyebrow">A DAILY SCREEN-TIME CHECK-IN</p>
@@ -90,7 +101,7 @@ const navigation = [
   { href: '/settings', label: 'Settings', icon: SettingsIcon },
 ]
 
-function SignedIn({ session }: { session: Session }) {
+function SignedIn({ session, ...themeControl }: { session: Session } & ThemeControl) {
   const [workspace, setWorkspace] = useState<Workspace>()
   const [error, setError] = useState('')
   const [now, setNow] = useState(() => new Date())
@@ -116,7 +127,7 @@ function SignedIn({ session }: { session: Session }) {
         <NavLink key={href} to={href} end={href === '/'}><Icon size={20} /><span>{label}</span></NavLink>
       )}</nav>}
       <div className="sidebar-bottom">
-        <div className="sidebar-private"><LockKeyhole size={16} /> Private groups</div>
+        <div className="sidebar-tools"><div className="sidebar-private"><LockKeyhole size={16} /> Private groups</div><ThemeToggle {...themeControl} /></div>
         <Link className="profile-link" to={profile ? '/profile' : location.pathname}><Avatar name={name} />
           <span><strong>{name}</strong><small>Your account</small></span>
         </Link>
@@ -146,13 +157,21 @@ function SignedIn({ session }: { session: Session }) {
 
 function App() {
   const [session, setSession] = useState<Session | null | undefined>(supabase ? undefined : null)
+  const [theme, setTheme] = useState<Theme>(() => localStorage.getItem('dayclose-theme') === 'light' ? 'light' : 'dark')
+  const toggleTheme = () => setTheme(current => current === 'dark' ? 'light' : 'dark')
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#10101a' : '#f7f5ef')
+    localStorage.setItem('dayclose-theme', theme)
+  }, [theme])
   useEffect(() => {
     if (!supabase) return
     const { data } = supabase.auth.onAuthStateChange((_event, session) => setSession(session))
     return () => data.subscription.unsubscribe()
   }, [])
   if (session === undefined) return <main className="login-screen"><Brand /><Notice>Connecting to Dayclose…</Notice></main>
-  return session ? <SignedIn key={session.user.id} session={session} /> : <Login />
+  return session ? <SignedIn key={session.user.id} session={session} theme={theme} toggleTheme={toggleTheme} />
+    : <Login theme={theme} toggleTheme={toggleTheme} />
 }
 
 createRoot(document.getElementById('root')!).render(<BrowserRouter><App /></BrowserRouter>)

@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowDownRight, ArrowRight, CalendarCheck, Check, Clock3, Copy, Flame, Link2, LogOut, Plus, Trophy, UserMinus, Users, Zap } from 'lucide-react'
+import { ArrowDownRight, ArrowRight, CalendarCheck, Check, Clock3, Copy, Flame, Link2, LogOut, Plus, Target, Trophy, UserMinus, Users, Zap } from 'lucide-react'
 import { api, client, message } from './api'
 import { GroupChat } from './chat'
+import { DeviceBreakdown, Heatmap, ProgressCard } from './insights'
+import { periodStats } from './metrics'
 import { durationLabel, formatDay, postTotal, slotLabels, slots, streaks } from './model'
 import type { Devices, Feed, Group, ProfilePost, Workspace } from './model'
 import { Avatar, CheckinButton, DayControl, DeviceIcon, Empty, Notice, PageHeading, PostCard, SectionTitle, WeekChart } from './ui'
@@ -27,29 +29,36 @@ export function Today({ workspace, today, checkinDay, hour }: {
   const { feed, error } = useFeed(group?.id, today)
   const current = workspace.posts.find(post => post.day === checkinDay)
   const total = workspace.posts.find(post => post.day === today)
-  const streak = streaks(workspace.posts, today, hour).current
+  const streak = streaks(workspace.posts, today, hour)
+  const weekly = periodStats(workspace.posts, today, 7)
   const firstName = workspace.profile!.name.trim().split(/\s+/)[0]
 
   return <>
     <PageHeading eyebrow={formatDay(today, { weekday: 'long', month: 'long', day: 'numeric' })} title={`Hi, ${firstName}.`} />
-    <section className="hero">
+    <section className="hero dashboard-enter">
       <div className="hero-content">
         <span className="hero-label"><span /> {current ? 'CHECK-IN COMPLETE' : 'DAILY CHECK-IN'}</span>
-        <h2>{current ? 'You checked in.' : 'How much time did you spend on screens?'}</h2>
-        <p>{current ? 'You can review your screenshots or update your device times.' :
-          'Add your screen-time screenshots and share your daily total with friends.'}</p>
+        <h2>{current ? 'Check-in complete.' : 'Ready for your daily check-in?'}</h2>
+        <p>{current ? 'Review your screenshots or update your device times.' :
+          'Log your screen time to earn XP and keep your streak going.'}</p>
         <Link className="button hero-button" to={`/check-in?day=${checkinDay}`}>{current ? 'Review check-in' : 'Start check-in'} <ArrowRight size={18} /></Link>
       </div>
       <div className="hero-art" aria-hidden="true"><div className="orbit outer" /><div className="orbit middle" /><div className="orbit inner" /><Clock3 size={110} strokeWidth={0.85} /><b /><i /></div>
     </section>
-    <div className="stat-grid">
+    <div className="stat-grid dashboard-enter">
       <article className="panel metric"><span className="metric-icon mint"><Clock3 size={19} /></span><div><small>Today’s total</small><strong>{total ? durationLabel(postTotal(total)) : '—'}</strong></div></article>
-      <article className="panel metric"><span className="metric-icon peach"><Flame size={19} /></span><div><small>Current streak</small><strong>{streak} <span>{streak === 1 ? 'day' : 'days'}</span></strong></div></article>
+      <article className="panel metric"><span className="metric-icon peach"><Flame size={19} /></span><div><small>Current streak</small><strong>{streak.current} <span>{streak.current === 1 ? 'day' : 'days'}</span></strong></div></article>
       <article className="panel metric"><span className="metric-icon lilac"><Users size={19} /></span><div><small>Group checked in</small><strong>{feed ? `${feed.posts.filter(post => feed.members.some(member => member.id === post.owner_id)).length}/${feed.members.length}` : '—'}</strong></div></article>
     </div>
-    <div className="dashboard-grid">
+    <div className="dashboard-grid dashboard-enter">
       <WeekChart posts={workspace.posts} today={today} />
-      <section className="panel group-card">
+      <div className="dashboard-stack">
+        <section className="panel challenge-panel">
+          <SectionTitle title="7-day challenge"><span className="spread-icon"><Target size={18} /></span></SectionTitle>
+          <p>{weekly.count >= 5 ? 'Goal reached!' : 'Log 5 check-ins in 7 days.'} <strong>{Math.min(weekly.count, 5)}/5</strong></p>
+          <progress max={5} value={Math.min(weekly.count, 5)} aria-label="7-day challenge progress" />
+        </section>
+        <section className="panel group-card">
         <SectionTitle title={group?.name ?? 'Your group'}><Link className="icon-button" aria-label="Open groups" to={group ? `/groups?id=${group.id}` : '/groups'}><ArrowDownRight size={19} /></Link></SectionTitle>
         {!group ? <Empty href="/groups" label="Create a group">Invite a friend to check in together.</Empty>
           : error ? <Notice error>{error}</Notice> : feed ? <ul className="people-list">
@@ -59,7 +68,12 @@ export function Today({ workspace, today, checkinDay, hour }: {
                 <span className={post ? 'tag complete' : 'tag quiet'}>{post ? <><Check size={13} /> Checked in</> : 'Waiting'}</span></li>
             })}
           </ul> : <Notice>Loading today’s group…</Notice>}
-      </section>
+        </section>
+      </div>
+    </div>
+    <div className="dashboard-grid insight-grid dashboard-enter">
+      <Heatmap posts={workspace.posts} today={today} />
+      <ProgressCard posts={workspace.posts} longest={streak.longest} />
     </div>
   </>
 }
@@ -239,6 +253,10 @@ export function Profile({ workspace, today, hour, refresh }: {
         <div><strong>{streak.current} <span>days</span></strong><small>Current streak</small></div>
         <div><strong>{streak.longest} <span>days</span></strong><small>Longest streak</small></div>
       </section>
+    </div>
+    <div className="dashboard-grid history-grid">
+      <Heatmap posts={workspace.posts} today={today} />
+      <DeviceBreakdown posts={workspace.posts} today={today} />
     </div>
     <section className="posts">
       <SectionTitle title="Past check-ins" />

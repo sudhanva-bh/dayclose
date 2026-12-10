@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, Check, Clock3, ImagePlus, LockKeyhole, ScanLine, Trash2 } from 'lucide-react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { ArrowLeft, ArrowRight, CalendarDays, Check, Clock3, ImagePlus, LockKeyhole, ScanLine, Trash2 } from 'lucide-react'
 import { api, message } from './api'
-import { dateHintMatches, durationLabel, formatDay, slotLabels, slots } from './model'
+import { dateHintMatches, detectedReportDay, durationLabel, formatDay, slotLabels, slots } from './model'
 import type { Draft, EntryInput, Slot, Workspace } from './model'
 import { prepareScreenshot, recognizeLocal } from './ocr'
 import { DayControl, DeviceIcon, Notice, PageHeading, Screenshot, SectionTitle } from './ui'
@@ -11,6 +11,7 @@ type DeviceDraft = {
   path?: string
   minutes: string
   dateHint?: string
+  keepDate?: boolean
   uploading?: boolean
   reading?: boolean
   notice?: string
@@ -18,6 +19,7 @@ type DeviceDraft = {
 }
 
 const blank: DeviceDraft = { minutes: '' }
+type MovedScreenshot = { draftId: string; slot: Slot; path: string; minutes: string; dateHint: string }
 
 function initialDevices(draft: Draft) {
   return Object.fromEntries(slots.map(slot => {
@@ -57,16 +59,28 @@ export function Checkin({ day, today, workspace, refresh }: {
       Upload each device’s daily screenshot and review the times before saving.
     </PageHeading>
     {error ? <Notice error>{error}</Notice> : draft
-      ? <Editor draft={draft} workspace={workspace} refresh={refresh} />
+      ? <Editor draft={draft} today={today} workspace={workspace} refresh={refresh} />
       : <Notice>Opening your check-in…</Notice>}
   </>
 }
 
-function Editor({ draft, workspace, refresh }: { draft: Draft; workspace: Workspace; refresh: () => Promise<void> }) {
+function Editor({ draft, today, workspace, refresh }: {
+  draft: Draft; today: string; workspace: Workspace; refresh: () => Promise<void>
+}) {
   const navigate = useNavigate()
-  const [devices, setDevices] = useState(() => initialDevices(draft))
-  const [active, setActive] = useState<Slot>('phone')
+  const location = useLocation()
+  const routeTransfer = location.state?.moved as MovedScreenshot | undefined
+  const moved = routeTransfer?.draftId === draft.id && draft.uploads[routeTransfer.slot] === routeTransfer.path ? routeTransfer : undefined
+  const [devices, setDevices] = useState(() => {
+    const devices = initialDevices(draft)
+    if (moved) devices[moved.slot] = {
+      ...devices[moved.slot], minutes: moved.minutes, dateHint: moved.dateHint, notice: 'Screenshot moved here. Review the total before saving.',
+    }
+    return devices
+  })
+  const [active, setActive] = useState<Slot>(moved?.slot ?? 'phone')
   const [busy, setBusy] = useState(false)
+  const [moving, setMoving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [error, setError] = useState('')
   const uploadIds = useRef<Partial<Record<Slot, string>>>({})
@@ -83,6 +97,8 @@ function Editor({ draft, workspace, refresh }: { draft: Draft; workspace: Worksp
   const total = attached.reduce((sum, slot) => sum + (deviceMinutes(devices[slot].minutes) ?? 0), 0)
   const uploading = enabled.some(slot => devices[slot].uploading)
   const ready = attached.length > 0 && attached.every(slot => deviceMinutes(devices[slot].minutes) !== null)
+  const mismatch = Boolean(editing.dateHint && !dateHintMatches(editing.dateHint, draft.day))
+  const detectedDay = mismatch && editing.dateHint ? detectedReportDay(editing.dateHint, today) : null
 
   function update(slot: Slot, values: Partial<DeviceDraft>) {
     setDevices(current => ({ ...current, [slot]: { ...current[slot], ...values } }))
@@ -98,7 +114,7 @@ function Editor({ draft, workspace, refresh }: { draft: Draft; workspace: Worksp
       const screenshot = await prepareScreenshot(file)
       if (!current()) return
       const path = `${draft.owner_id}/${draft.id}/${slot}/${attempt}.jpg`
-      update(slot, { minutes: '', dateHint: undefined, reading: true })
+      update(slot, { minutes: '', dateHint: undefined, keepDate: false, reading: true })
       void recognizeLocal(screenshot.blob, screenshot.width, screenshot.height).then(result => {
         if (!current()) return
         setDevices(items => ({
@@ -142,6 +158,31 @@ function Editor({ draft, workspace, refresh }: { draft: Draft; workspace: Worksp
     }
   }
 
+  async function moveScreenshot(slot: Slot, day: string) {
+    const { path, minutes, dateHint } = devices[slot]
+    if (!path || !dateHint || !workspace.devices[slot] || day === draft.day) return
+    setMoving(true)
+    update(slot, { error: undefined })
+    try {
+      const target = await api.openCheckin(day)
+      if (target.uploads[slot] || target.entries.some(entry => entry.slot === slot)) {
+        throw new Error(`A ${slotLabels[slot].toLowerCase()} screenshot already exists on ${formatDay(day)}. Open that date to review it.`)
+      }
+      const blob = await api.download(path)
+      const nextPath = `${target.owner_id}/${target.id}/${slot}/${crypto.randomUUID()}.jpg`
+      await api.upload(nextPath, blob)
+      if (!alive.current) return
+      if (!draft.entries.some(entry => entry.object_key === path)) await api.removeFiles([path])
+      if (alive.current) navigate(`/check-in?day=${day}`, {
+        state: { moved: { draftId: target.id, slot, path: nextPath, minutes, dateHint } satisfies MovedScreenshot },
+      })
+    } catch (error) {
+      if (alive.current) update(slot, { error: message(error) })
+    } finally {
+      if (alive.current) setMoving(false)
+    }
+  }
+
   async function remove() {
     setBusy(true)
     setError('')
@@ -160,7 +201,7 @@ function Editor({ draft, workspace, refresh }: { draft: Draft; workspace: Worksp
     <section className="panel checkin-panel">
       <SectionTitle title="Device screenshots"><span className="tag quiet">{attached.length} of {enabled.length} attached</span></SectionTitle>
       <div role="group" aria-label="Choose device" className="device-tabs">{enabled.map(slot =>
-        <button key={slot} className={active === slot ? 'selected' : ''} aria-pressed={active === slot} onClick={() => setActive(slot)}>
+        <button key={slot} className={active === slot ? 'selected' : ''} aria-pressed={active === slot} disabled={moving} onClick={() => setActive(slot)}>
           <DeviceIcon slot={slot} size={18} /> {slotLabels[slot]} {devices[slot].path && <Check size={15} />}
         </button>
       )}</div>
@@ -172,7 +213,7 @@ function Editor({ draft, workspace, refresh }: { draft: Draft; workspace: Worksp
           {workspace.devices[active] && <label className={`button ${editing.path ? 'secondary' : 'primary'} file-button`}>
             {editing.uploading ? 'Uploading…' : editing.path ? 'Replace screenshot' : 'Choose screenshot'}
             <input type="file" aria-label={`Choose ${slotLabels[active]} screenshot`} accept="image/png,image/jpeg"
-              disabled={busy || editing.uploading} onChange={event => {
+              disabled={busy || moving || editing.uploading} onChange={event => {
                 const file = event.target.files?.[0]
                 event.target.value = ''
                 if (file) void attach(active, file)
@@ -185,17 +226,28 @@ function Editor({ draft, workspace, refresh }: { draft: Draft; workspace: Worksp
       {editing.path && <div className="time-fields">
         <label className="field" htmlFor="screen-minutes">Screen time in minutes
           <input id="screen-minutes" type="number" min="0" max="1440" placeholder="e.g. 240" value={editing.minutes}
-            disabled={busy || editing.uploading} onChange={event => update(active, { minutes: event.target.value })} />
+            disabled={busy || moving || editing.uploading} onChange={event => update(active, { minutes: event.target.value })} />
         </label>
         <span className="time-conversion">{deviceMinutes(editing.minutes) !== null ? durationLabel(Number(editing.minutes)) : '0–1,440 min'}</span>
         <p className="helper"><ScanLine size={16} /> {editing.reading ? 'Reading on your device… You can also enter the total now.' : editing.notice ?? 'Confirm the total shown in your screenshot.'}</p>
-        {editing.dateHint && <Notice error={!dateHintMatches(editing.dateHint, draft.day)}>
-          Screenshot date reads “{editing.dateHint}.” {dateHintMatches(editing.dateHint, draft.day) ? 'Confirm it matches your reporting date.' : 'Double-check the selected reporting date.'}
-        </Notice>}
-        <button className="text-link muted-link" disabled={busy || editing.uploading} onClick={() => {
+        {editing.dateHint && <div className="date-suggestion">
+          <Notice error={mismatch && !editing.keepDate}>Screenshot date reads “{editing.dateHint}.” {mismatch
+            ? editing.keepDate ? `Reporting date kept as ${formatDay(draft.day)}.` : 'This differs from the selected date.'
+            : 'Review the reporting date before saving.'}</Notice>
+          {mismatch && !editing.keepDate && <div className="date-actions">
+            {detectedDay && workspace.devices[active] && <button type="button" className="button secondary"
+              disabled={busy || moving || uploading} onClick={() => void moveScreenshot(active, detectedDay)}>
+              <CalendarDays size={16} />{moving ? 'Moving screenshot…' : `Move to ${formatDay(detectedDay, { month: 'long', day: 'numeric', year: 'numeric' })}`}
+            </button>}
+            <button type="button" className="text-link" disabled={busy || moving || uploading} onClick={() => update(active, { keepDate: true })}>
+              Keep selected date
+            </button>
+          </div>}
+        </div>}
+        <button className="text-link muted-link" disabled={busy || moving || editing.uploading} onClick={() => {
           delete uploadIds.current[active]
           const path = editing.path
-          update(active, { ...blank, path: undefined, dateHint: undefined, reading: false, notice: undefined, error: undefined })
+          update(active, { ...blank, path: undefined, dateHint: undefined, keepDate: false, reading: false, notice: undefined, error: undefined })
           if (path && !draft.entries.some(entry => entry.object_key === path)) void api.removeFiles([path])
         }}><Trash2 size={15} /> Remove from check-in</button>
       </div>}
@@ -208,7 +260,7 @@ function Editor({ draft, workspace, refresh }: { draft: Draft; workspace: Worksp
       <p className="helper"><LockKeyhole size={15} /> {draft.group_ids.length
         ? 'Changes will also appear in groups where you shared this check-in.'
         : 'This check-in stays on your profile until you share it.'}</p>
-      <button className="button primary full" disabled={!ready || uploading || busy} onClick={() => void save()}>
+      <button className="button primary full" disabled={!ready || uploading || busy || moving} onClick={() => void save()}>
         {busy ? 'Saving…' : draft.published_at ? 'Save changes' : 'Save to profile'} <ArrowRight size={17} />
       </button>
       {error && <Notice error>{error}</Notice>}
@@ -216,7 +268,7 @@ function Editor({ draft, workspace, refresh }: { draft: Draft; workspace: Worksp
       {(draft.published_at || attached.length > 0) && <div className="delete-zone">
         {confirmDelete ? <>
           <p>{draft.published_at ? 'Delete this check-in from history and all groups?' : 'Discard this draft and its screenshots?'}</p>
-          <button className="button danger" disabled={busy || uploading} onClick={() => void remove()}>
+          <button className="button danger" disabled={busy || uploading || moving} onClick={() => void remove()}>
             {draft.published_at ? 'Delete check-in' : 'Discard draft'}
           </button>
           <button className="text-link" onClick={() => setConfirmDelete(false)}>Cancel</button>

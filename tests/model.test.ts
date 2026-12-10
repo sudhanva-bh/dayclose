@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { dateHintMatches, localClock, streaks } from '../src/model.ts'
+import { dateHintMatches, detectedReportDay, localClock, streaks } from '../src/model.ts'
+import { calendarDays, checkinProgress, periodStats } from '../src/metrics.ts'
+import type { Post } from '../src/model.ts'
 import { duration, parseRecognition } from '../src/ocr-parser.ts'
 import type { OcrLine } from '../src/ocr-parser.ts'
 
@@ -35,6 +37,40 @@ test('compares the displayed date with the selected reporting day', () => {
   assert.equal(dateHintMatches('Yesterday, 4 December', '2026-12-04'), true)
   assert.equal(dateHintMatches('December 4', '2026-12-05'), false)
   assert.equal(dateHintMatches('Yesterday', '2026-12-05'), true)
+})
+
+test('suggests the latest valid past date when OCR omits the year', () => {
+  assert.equal(detectedReportDay('Tue, 31 December', '2026-01-02'), '2025-12-31')
+  assert.equal(detectedReportDay('Feb 29', '2026-01-02'), '2024-02-29')
+  assert.equal(detectedReportDay('December 6, 2024', '2026-12-10'), '2024-12-06')
+  assert.equal(detectedReportDay('December 6, 2027', '2026-12-10'), null)
+  assert.equal(detectedReportDay('April 31', '2026-12-10'), null)
+  assert.equal(detectedReportDay('Yesterday', '2026-12-10'), null)
+  assert.equal(dateHintMatches('6 December 2024', '2026-12-06'), false)
+})
+
+test('compares posted days only and distinguishes zero from a missed day', () => {
+  const post = (day: string, minutes: number, qualifies: boolean): Post => ({
+    id: day, day, author: 'Tester', owner_id: 'tester', published_at: day, qualifies, revision: 1,
+    entries: [{ slot: 'phone', minutes, object_key: day, device_name: 'Phone' }],
+  })
+  const posts = [post('2026-12-10', 0, true), post('2026-12-09', 180, false), post('2026-12-03', 180, true)]
+  const stats = periodStats(posts, '2026-12-10', 7)
+  assert.equal(stats.average, 90)
+  assert.equal(stats.change, -50)
+  assert.equal(stats.count, 2)
+  assert.equal(stats.series.at(-1)?.minutes, 0)
+  assert.equal(stats.series.at(-3)?.minutes, null)
+  assert.equal(stats.byDevice[0].minutes, 180)
+  assert.deepEqual(checkinProgress(posts), { xp: 40, level: 1, inLevel: 40 })
+  assert.deepEqual(checkinProgress(Array.from({ length: 10 }, () => ({ qualifies: false }))), { xp: 100, level: 2, inLevel: 0 })
+})
+
+test('lays out a leap-year heatmap in Monday-first weeks', () => {
+  const calendar = calendarDays('2024-02-01')
+  assert.deepEqual(calendar.slice(0, 4), [null, null, null, '2024-02-01'])
+  assert.equal(calendar.filter(Boolean).length, 29)
+  assert.equal(calendar.length % 7, 0)
 })
 
 test('keeps the streak open for yesterday until 1 a.m. in the chosen timezone', () => {
