@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { dateHintMatches, localClock, streaks } from '../src/model.ts'
+import { duration, parseRecognition } from '../src/ocr-parser.ts'
+import type { OcrLine } from '../src/ocr-parser.ts'
+
+const line = (text: string, y: number, x = 0.1): OcrLine => ({ text, x, y, confidence: 96 })
+
+test('reads Android daily totals while ignoring an app duration', () => {
+  const lines = [line('Tue, 8 December', .16), line('4 h 51 m', .23), line('Total screen time', .26),
+    line('2 h 8 m', .54), line('353 notifications', .59)]
+  assert.deepEqual(parseRecognition(lines), { minutes: 291, dateHint: 'Tue, 8 December' })
+})
+
+test('reads iPhone day view and ignores the daily average in week view', () => {
+  const day = [line('Screen Time', .22), line('Yesterday, 4 December', .29), line('10h 29m', .33)]
+  assert.equal(parseRecognition(day).minutes, 629)
+  assert.equal(parseRecognition([line('Screen Time', .22), line('Daily Average', .29), line('10h 29m', .33)]).minutes, null)
+})
+
+test('unknown layouts and multiple conflicting candidate totals require manual entry', () => {
+  assert.equal(parseRecognition([line('1h 22m', .2), line('42m', .6)]).minutes, null)
+  assert.equal(parseRecognition([line('Screen time today', .2), line('2h', .23),
+    line('3h', .5), line('Total screen time', .53)]).minutes, null)
+})
+
+test('normalizes hours and minutes, including zero', () => {
+  assert.equal(duration('1 hr, 30 min'), 90)
+  assert.equal(duration('0m'), 0)
+  assert.equal(duration('7:30'), null)
+  assert.equal(duration('25h'), null)
+})
+
+test('compares the displayed date with the selected reporting day', () => {
+  assert.equal(dateHintMatches('Yesterday, 4 December', '2026-12-04'), true)
+  assert.equal(dateHintMatches('December 4', '2026-12-05'), false)
+  assert.equal(dateHintMatches('Yesterday', '2026-12-05'), true)
+})
+
+test('keeps the streak open for yesterday until 1 a.m. in the chosen timezone', () => {
+  const posts = [{ day: '2026-12-08', qualifies: true }, { day: '2026-12-07', qualifies: true },
+    { day: '2026-12-09', qualifies: false }]
+  const before = localClock('Asia/Kolkata', new Date('2026-12-09T19:29:59Z'))
+  const cutoff = localClock('Asia/Kolkata', new Date('2026-12-09T19:30:00Z'))
+  assert.deepEqual(streaks(posts, before.day, before.hour), { current: 2, longest: 2 })
+  assert.deepEqual(streaks(posts, cutoff.day, cutoff.hour), { current: 0, longest: 2 })
+  assert.deepEqual(streaks([{ day: '2026-12-10', qualifies: true }, ...posts], cutoff.day, cutoff.hour), { current: 1, longest: 2 })
+})

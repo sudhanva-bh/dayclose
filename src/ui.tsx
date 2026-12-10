@@ -1,0 +1,142 @@
+import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import { ArrowDownRight, ArrowRight, CalendarDays, Check, ChevronLeft, ChevronRight, Flame, Image, Laptop, Plus, Smartphone, Tablet, X } from 'lucide-react'
+import { api, message } from './api'
+import { durationLabel, formatDay, postTotal, shiftDay, slotLabels } from './model'
+import type { Post, Slot } from './model'
+
+export const DeviceIcon = ({ slot, size = 21 }: { slot: Slot; size?: number }) => {
+  const Icon = { phone: Smartphone, tab: Tablet, laptop: Laptop }[slot]
+  return <Icon size={size} />
+}
+
+export function PageHeading({ eyebrow, title, children, action }: {
+  eyebrow?: string; title: string; children?: ReactNode; action?: ReactNode
+}) {
+  return <header className="page-heading">
+    <div>
+      {eyebrow && <p className="eyebrow">{eyebrow}</p>}
+      <h1>{title}</h1>
+      {children && <p className="muted page-description">{children}</p>}
+    </div>
+    {action}
+  </header>
+}
+
+export function Notice({ children, error = false }: { children: ReactNode; error?: boolean }) {
+  return <p className={`notice${error ? ' error' : ''}`} role={error ? 'alert' : 'status'}>{children}</p>
+}
+
+export function Empty({ children, href, label }: { children: ReactNode; href?: string; label?: string }) {
+  return <div className="empty">{children}{href && <Link className="text-link" to={href}>{label} <ArrowRight size={15} /></Link>}</div>
+}
+
+export function SectionTitle({ title, children }: { title: string; children?: ReactNode }) {
+  return <div className="section-title"><h2>{title}</h2>{children}</div>
+}
+
+export function Avatar({ name, size = 'normal' }: { name: string; size?: 'normal' | 'large' }) {
+  const initials = name.trim().split(/\s+/).slice(0, 2).map(word => word[0]?.toUpperCase()).join('')
+  return <span className={`avatar ${size}`} aria-hidden="true">{initials}</span>
+}
+
+export function DayControl({ value, max, change }: { value: string; max: string; change: (next: string) => void }) {
+  return <div className="day-control">
+    <button type="button" className="icon-button" aria-label="Previous day" disabled={value <= '0001-01-01'}
+      onClick={() => change(shiftDay(value, -1))}><ChevronLeft size={17} /></button>
+    <label className="day-input"><CalendarDays size={16} /><input aria-label="Reporting date" type="date" required value={value} min="0001-01-01" max={max}
+      onChange={event => { if (event.target.validity.valid) change(event.target.value) }} /></label>
+    <button type="button" className="icon-button" aria-label="Next day" disabled={value >= max}
+      onClick={() => change(shiftDay(value, 1))}><ChevronRight size={17} /></button>
+  </div>
+}
+
+export function WeekChart({ posts, today }: { posts: Post[]; today: string }) {
+  const days = Array.from({ length: 7 }, (_, index) => {
+    const day = shiftDay(today, index - 6)
+    const post = posts.find(candidate => candidate.day === day)
+    return { day, minutes: post ? postTotal(post) : null }
+  })
+  const values = days.flatMap(day => day.minutes === null ? [] : [day.minutes])
+  const average = values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : null
+  const max = Math.max(60, ...values)
+  return <section className="panel week-panel">
+    <SectionTitle title="Your last 7 days"><span className="tag quiet">Summed device time</span></SectionTitle>
+    <div className="week-summary">
+      <span className="spread-icon"><ArrowDownRight size={19} /></span>
+      <div><strong>{average === null ? '—' : durationLabel(average)}</strong><small>Average per posted day</small></div>
+    </div>
+    <div className="week-bars" aria-label="Screen time over the last seven days">
+      {days.map(({ day, minutes }) => <div className="bar-column" key={day}
+        title={`${formatDay(day)} · ${minutes === null ? 'No check-in' : durationLabel(minutes)}`}
+        aria-label={`${formatDay(day)}, ${minutes === null ? 'no check-in' : durationLabel(minutes)}`}>
+        <div className="bar-track">{minutes !== null && <div className={`bar-fill ${day === today ? 'latest' : ''}`}
+          style={{ height: `${Math.max(5, minutes / max * 100)}%` }} />}</div>
+        <span>{formatDay(day, { weekday: 'short' })}</span>
+      </div>)}
+    </div>
+  </section>
+}
+
+export function Screenshot({ path, label, inline = false }: { path: string; label: string; inline?: boolean }) {
+  const [open, setOpen] = useState(false)
+  const [src, setSrc] = useState<string>()
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!open && !inline) return
+    let active = true
+    let url: string | undefined
+    api.download(path).then(blob => {
+      if (!active) return
+      url = URL.createObjectURL(blob)
+      setSrc(url)
+    }).catch(error => { if (active) setError(message(error)) })
+    return () => {
+      active = false
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [path, open, inline])
+
+  useEffect(() => {
+    if (!open) return
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [open])
+
+  if (inline) return src ? <img className="inline-image" src={src} alt={label} /> : <span className="muted">{error || 'Loading preview…'}</span>
+  return <>
+    <button className="text-link" onClick={() => { setSrc(undefined); setError(''); setOpen(true) }}><Image size={16} /> Screenshot</button>
+    {open && <div className="modal-backdrop" onClick={() => setOpen(false)}>
+      <section className="modal" role="dialog" aria-modal="true" aria-label={label} onClick={event => event.stopPropagation()}>
+        <header><h2>{label}</h2><button className="icon-button" autoFocus aria-label="Close screenshot" onClick={() => setOpen(false)}><X size={22} /></button></header>
+        {error ? <Notice error>{error}</Notice> : src ? <img src={src} alt={label} /> : <Notice>Loading screenshot…</Notice>}
+      </section>
+    </div>}
+  </>
+}
+
+export function PostCard({ post, own = false }: { post: Post; own?: boolean }) {
+  return <article className="panel post-card">
+    <header className="post-head">
+      <div className="person"><Avatar name={post.author} /><div><strong>{post.author}</strong><small>{formatDay(post.day, { month: 'short', day: 'numeric', year: 'numeric' })}</small></div></div>
+      <div className="post-total"><strong>{durationLabel(postTotal(post))}</strong><small>Summed device time</small></div>
+    </header>
+    <ul className="device-list">{post.entries.map(entry => <li key={entry.slot}>
+      <span className="device-symbol"><DeviceIcon slot={entry.slot} size={17} /></span>
+      <div className="device-description"><strong>{entry.device_name}</strong><small>{slotLabels[entry.slot]}</small></div>
+      <strong>{durationLabel(entry.minutes)}</strong>
+      <Screenshot key={entry.object_key} path={entry.object_key} label={`${entry.device_name} screen time`} />
+    </li>)}</ul>
+    {own && <footer className="post-footer">
+      <span className="tag quiet">{post.qualifies ? <><Flame size={14} /> Streak counted</> : <><Check size={14} /> Saved in history</>}</span>
+      <Link className="text-link" to={`/check-in?day=${post.day}`}>Edit check-in <ArrowRight size={15} /></Link>
+    </footer>}
+  </article>
+}
+
+export function CheckinButton({ day, children = 'Check in' }: { day: string; children?: ReactNode }) {
+  return <Link className="button primary" to={`/check-in?day=${day}`}><Plus size={18} />{children}</Link>
+}

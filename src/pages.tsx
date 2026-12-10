@@ -1,0 +1,307 @@
+import { useEffect, useState } from 'react'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { ArrowDownRight, ArrowRight, CalendarCheck, Check, Clock3, Copy, Flame, Link2, LogOut, Plus, UserMinus, Users, Zap } from 'lucide-react'
+import { api, client, message } from './api'
+import { durationLabel, formatDay, postTotal, slotLabels, slots, streaks } from './model'
+import type { Devices, Feed, Group, Workspace } from './model'
+import { Avatar, CheckinButton, DayControl, DeviceIcon, Empty, Notice, PageHeading, PostCard, SectionTitle, WeekChart } from './ui'
+
+function useFeed(group: string | undefined, day: string, version = 0) {
+  const [result, setResult] = useState<{ key: string; feed?: Feed; error?: string }>()
+  const key = `${group}:${day}:${version}`
+  useEffect(() => {
+    if (!group) return
+    let active = true
+    api.groupFeed(group, day).then(feed => { if (active) setResult({ key, feed }) })
+      .catch(error => { if (active) setResult({ key, error: message(error) }) })
+    return () => { active = false }
+  }, [group, day, key])
+  return result?.key === key ? result : { key }
+}
+
+export function Today({ workspace, today, checkinDay, hour }: {
+  workspace: Workspace; today: string; checkinDay: string; hour: number
+}) {
+  const group = workspace.groups[0]
+  const { feed, error } = useFeed(group?.id, today)
+  const current = workspace.posts.find(post => post.day === checkinDay)
+  const total = workspace.posts.find(post => post.day === today)
+  const streak = streaks(workspace.posts, today, hour).current
+  const firstName = workspace.profile!.name.trim().split(/\s+/)[0]
+
+  return <>
+    <PageHeading eyebrow={formatDay(today, { weekday: 'long', month: 'long', day: 'numeric' })} title={`Hi, ${firstName}.`} />
+    <section className="hero">
+      <div className="hero-content">
+        <span className="hero-label"><span /> {current ? 'CHECK-IN COMPLETE' : 'DAILY CHECK-IN'}</span>
+        <h2>{current ? 'You checked in.' : 'How much time did you spend on screens?'}</h2>
+        <p>{current ? 'You can review your screenshots or update your device times.' :
+          'Add your screen-time screenshots and share your daily total with friends.'}</p>
+        <Link className="button hero-button" to={`/check-in?day=${checkinDay}`}>{current ? 'Review check-in' : 'Start check-in'} <ArrowRight size={18} /></Link>
+      </div>
+      <div className="hero-art" aria-hidden="true"><div className="orbit outer" /><div className="orbit middle" /><div className="orbit inner" /><Clock3 size={110} strokeWidth={0.85} /><b /><i /></div>
+    </section>
+    <div className="stat-grid">
+      <article className="panel metric"><span className="metric-icon mint"><Clock3 size={19} /></span><div><small>Today’s total</small><strong>{total ? durationLabel(postTotal(total)) : '—'}</strong></div></article>
+      <article className="panel metric"><span className="metric-icon peach"><Flame size={19} /></span><div><small>Current streak</small><strong>{streak} <span>{streak === 1 ? 'day' : 'days'}</span></strong></div></article>
+      <article className="panel metric"><span className="metric-icon lilac"><Users size={19} /></span><div><small>Group checked in</small><strong>{feed ? `${feed.posts.filter(post => feed.members.some(member => member.id === post.owner_id)).length}/${feed.members.length}` : '—'}</strong></div></article>
+    </div>
+    <div className="dashboard-grid">
+      <WeekChart posts={workspace.posts} today={today} />
+      <section className="panel group-card">
+        <SectionTitle title={group?.name ?? 'Your group'}><Link className="icon-button" aria-label="Open groups" to={group ? `/groups?id=${group.id}` : '/groups'}><ArrowDownRight size={19} /></Link></SectionTitle>
+        {!group ? <Empty href="/groups" label="Create a group">Invite a friend to check in together.</Empty>
+          : error ? <Notice error>{error}</Notice> : feed ? <ul className="people-list">
+            {feed.members.map(member => {
+              const post = feed.posts.find(post => post.owner_id === member.id)
+              return <li key={member.id}><Avatar name={member.name} /><strong>{member.name}</strong>
+                <span className={post ? 'tag complete' : 'tag quiet'}>{post ? <><Check size={13} /> Checked in</> : 'Waiting'}</span></li>
+            })}
+          </ul> : <Notice>Loading today’s group…</Notice>}
+      </section>
+    </div>
+  </>
+}
+
+export function Groups({ workspace, today, userId, refresh }: {
+  workspace: Workspace; today: string; userId: string; refresh: () => Promise<void>
+}) {
+  const [search, setSearch] = useSearchParams()
+  const day = validDay(search.get('day'), today) ?? today
+  const group = workspace.groups.find(group => group.id === search.get('id')) ?? workspace.groups[0]
+  const [name, setName] = useState('')
+  const [createOpen, setCreateOpen] = useState(!group)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [version, setVersion] = useState(0)
+  const { feed, error: feedError } = useFeed(group?.id, day, version)
+
+  async function create() {
+    setBusy(true)
+    setError('')
+    try {
+      const id = await api.createGroup(name)
+      await refresh()
+      setSearch({ id })
+      setName('')
+      setCreateOpen(false)
+    } catch (error) {
+      setError(message(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <>
+    <PageHeading title="Groups" action={<button className="button primary" onClick={() => setCreateOpen(open => !open)}><Plus size={18} /> New group</button>}>
+      See the check-ins shared with your private groups.
+    </PageHeading>
+    {createOpen && <form className="panel create-group" onSubmit={event => { event.preventDefault(); void create() }}>
+      <label className="field">Group name<input required maxLength={60} placeholder="e.g. The evening crew" value={name} onChange={event => setName(event.target.value)} /></label>
+      <button className="button primary" disabled={busy || !name.trim()}>{busy ? 'Creating…' : 'Create group'}</button>
+      {error && <Notice error>{error}</Notice>}
+    </form>}
+    {workspace.groups.length > 1 && <nav className="pill-list" aria-label="Your groups">{workspace.groups.map(item =>
+      <button className={item.id === group?.id ? 'selected' : ''} key={item.id}
+        onClick={() => setSearch({ id: item.id, day })}>{item.name}</button>
+    )}</nav>}
+    {group && <div className="groups-layout">
+      <section className="posts">
+        <SectionTitle title={group.name}><DayControl value={day} max={today} change={value => setSearch({ id: group.id, day: value })} /></SectionTitle>
+        {feedError ? <Notice error>{feedError}</Notice> : feed ? (feed.posts.length
+          ? feed.posts.map(post => <PostCard key={post.id} post={post} own={post.owner_id === userId} />)
+          : <div className="panel"><Empty href={`/check-in?day=${day}`} label="Add a check-in">No check-ins for {formatDay(day)} yet.</Empty></div>)
+          : <Notice>Loading check-ins…</Notice>}
+      </section>
+      <GroupMembers key={group.id} group={group} feed={feed} userId={userId} refresh={async () => {
+        await refresh()
+        setVersion(current => current + 1)
+      }} />
+    </div>}
+  </>
+}
+
+function GroupMembers({ group, feed, userId, refresh }: { group: Group; feed?: Feed; userId: string; refresh: () => Promise<void> }) {
+  const owner = group.owner_id === userId
+  const [invite, setInvite] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  const [confirm, setConfirm] = useState<string>()
+
+  async function invitation() {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const token = await api.createInvite(group.id)
+      setInvite(new URL(`/join?invite=${token}`, window.location.origin).href)
+    } catch (error) {
+      setError(message(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function remove(user: string) {
+    setBusy(true)
+    setError('')
+    try {
+      await api.removeMember(group.id, user)
+      setConfirm(undefined)
+      await refresh()
+    } catch (error) {
+      setError(message(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <aside className="panel group-card">
+    <SectionTitle title="Members"><span className="spread-icon"><Users size={18} /></span></SectionTitle>
+    <ul className="people-list">{feed?.members.map(member => <li key={member.id}>
+      <Avatar name={member.name} /><strong>{member.name}</strong>
+      {member.id === group.owner_id ? <span className="tag quiet">Owner</span> : owner &&
+        <button className="icon-button" aria-label={`Remove ${member.name}`} onClick={() => setConfirm(member.id)}><UserMinus size={16} /></button>}
+    </li>)}</ul>
+    {owner ? <button className="button secondary full" disabled={busy} onClick={() => void invitation()}><Link2 size={17} /> Create invite link</button>
+      : <button className="text-link danger-text" onClick={() => setConfirm(userId)}>Leave group</button>}
+    {invite && <div className="invite-box">
+      <label className="field">Single-use link · Expires in 7 days<input value={invite} readOnly onFocus={event => event.target.select()} /></label>
+      <button className="button secondary" onClick={async () => {
+        try { await navigator.clipboard.writeText(invite); setNotice('Invite link copied.') }
+        catch { setNotice('Select the link above to copy it.') }
+      }}><Copy size={15} /> Copy link</button>
+    </div>}
+    {confirm && <div className="delete-zone"><p>{confirm === userId ? 'Leave this private group?' : 'Remove this person from the group?'}</p>
+      <button className="button danger" disabled={busy} onClick={() => void remove(confirm)}>Confirm</button>
+      <button className="text-link" onClick={() => setConfirm(undefined)}>Cancel</button>
+    </div>}
+    {notice && <Notice>{notice}</Notice>}
+    {error && <Notice error>{error}</Notice>}
+  </aside>
+}
+
+export function Join({ refresh }: { refresh: () => Promise<void> }) {
+  const [query] = useSearchParams()
+  const navigate = useNavigate()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const invite = query.get('invite')
+  return <><PageHeading title="Join a private group" />
+    <section className="panel narrow">
+      {invite ? <>
+        <p>Accept your friend’s invitation to see their group’s check-ins and share yours.</p>
+        <button className="button primary" disabled={busy} onClick={async () => {
+          setBusy(true)
+          try {
+            const group = await api.acceptInvite(invite)
+            await refresh()
+            navigate(`/groups?id=${group}`)
+          } catch (error) {
+            setError(message(error))
+          } finally {
+            setBusy(false)
+          }
+        }}>{busy ? 'Joining…' : 'Accept invite'} <ArrowRight size={17} /></button>
+      </> : <Notice error>Open the invite link shared by the group owner.</Notice>}
+      {error && <Notice error>{error}</Notice>}
+    </section>
+  </>
+}
+
+export function validDay(value: string | null, today: string) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value < '0001-01-01' || value > today) return null
+  const date = new Date(value + 'T12:00:00Z')
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : null
+}
+
+export function History({ workspace, today, hour }: { workspace: Workspace; today: string; hour: number }) {
+  const streak = streaks(workspace.posts, today, hour)
+  const location = useLocation()
+  return <>
+    <PageHeading title="History" action={<CheckinButton day={today} />}>Review past check-ins and your weekly screen time.</PageHeading>
+    {location.state?.status && <Notice>{location.state.status}</Notice>}
+    <div className="dashboard-grid history-grid">
+      <WeekChart posts={workspace.posts} today={today} />
+      <section className="panel streak-panel">
+        <SectionTitle title="Your streaks"><span className="metric-icon peach"><Flame size={19} /></span></SectionTitle>
+        <div><strong>{streak.current} <span>days</span></strong><small>Current streak</small></div>
+        <div><strong>{streak.longest} <span>days</span></strong><small>Longest streak</small></div>
+      </section>
+    </div>
+    <section className="posts">
+      <SectionTitle title="Past check-ins" />
+      {workspace.posts.length ? workspace.posts.map(post => <PostCard key={post.id} post={post} own />)
+        : <div className="panel"><Empty href={`/check-in?day=${today}`} label="Start today’s check-in">Your published check-ins will appear here.</Empty></div>}
+    </section>
+  </>
+}
+
+export function Settings({ workspace, refresh, initialName }: {
+  workspace: Workspace; refresh: () => Promise<void>; initialName?: string
+}) {
+  const setup = !workspace.profile
+  const [name, setName] = useState(workspace.profile?.name ?? initialName ?? '')
+  const [timezone, setTimezone] = useState(workspace.profile?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)
+  const [devices, setDevices] = useState<Devices>({ phone: 'My phone', ...workspace.devices })
+  const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState('')
+  const timezones = [...new Set([timezone, 'UTC', 'Asia/Kolkata', ...(Intl.supportedValuesOf?.('timeZone') ?? [])])].sort()
+
+  return <>
+    <PageHeading title={setup ? 'Set up your check-ins' : 'Settings'}>
+      {setup ? 'Choose a display name, confirm your timezone, and give your phone a name.' : 'Manage your profile, devices, and groups.'}
+    </PageHeading>
+    <form className="settings-layout" onSubmit={async event => {
+      event.preventDefault()
+      setBusy(true)
+      setSaved(false)
+      setError('')
+      try {
+        await api.saveSettings(name, timezone, devices)
+        await refresh()
+        setSaved(true)
+      } catch (error) {
+        setError(message(error))
+      } finally {
+        setBusy(false)
+      }
+    }}>
+      <section className="panel settings-panel">
+        <SectionTitle title="Profile" />
+        <label className="field">Display name<input required maxLength={60} value={name} onChange={event => setName(event.target.value)} /></label>
+        <label className="field">Timezone<select value={timezone} onChange={event => setTimezone(event.target.value)}>
+          {timezones.map(zone => <option key={zone}>{zone}</option>)}
+        </select></label>
+        <p className="helper"><CalendarCheck size={16} /> Your timezone sets the 1:00 a.m. streak deadline.</p>
+      </section>
+      <section className="panel settings-panel">
+        <SectionTitle title="Your devices" />
+        {slots.map(slot => <label key={slot} className="field settings-device">
+          <span><DeviceIcon slot={slot} size={18} /> {slotLabels[slot]} <small>{slot === 'phone' ? 'Primary' : 'Optional'}</small></span>
+          <input required={slot === 'phone'} maxLength={40} value={devices[slot] ?? ''} placeholder={slot === 'tab' ? 'e.g. My iPad' : slot === 'laptop' ? 'e.g. Work laptop' : 'e.g. My phone'}
+            onChange={event => setDevices(current => ({ ...current, [slot]: event.target.value }))} />
+        </label>)}
+        <p className="helper"><Zap size={15} /> Clear an optional device name to remove the slot from future check-ins.</p>
+      </section>
+      <div className="settings-actions">
+        <button className="button primary" disabled={busy || !name.trim() || !devices.phone?.trim()}>
+          {busy ? 'Saving…' : setup ? 'Get started' : 'Save settings'} <ArrowRight size={17} />
+        </button>
+        {saved && <Notice>Settings saved.</Notice>}
+        {error && <Notice error>{error}</Notice>}
+      </div>
+    </form>
+    {!setup && <section className="panel settings-panel account-panel"><SectionTitle title="Account" />
+      <p className="helper">Screenshot storage used · {new Intl.NumberFormat('en', { maximumFractionDigits: 1 })
+        .format((workspace.storage_bytes ?? 0) / 1_000_000)} MB</p>
+      <Link className="text-link" to="/groups"><Users size={16} /> Manage groups</Link>
+      <button className="text-link danger-text" onClick={async () => {
+        const { error } = await client().auth.signOut()
+        if (error) setError(message(error))
+      }}><LogOut size={16} /> Sign out</button>
+    </section>}
+  </>
+}
