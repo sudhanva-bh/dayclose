@@ -2,12 +2,12 @@ import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
 import type { Session } from '@supabase/supabase-js'
-import { ArrowRight, CalendarDays, Clock3, History as HistoryIcon, House, LockKeyhole, ScanLine, Settings as SettingsIcon, Users } from 'lucide-react'
+import { ArrowRight, CalendarDays, Clock3, House, LockKeyhole, ScanLine, Settings as SettingsIcon, UserRound, Users } from 'lucide-react'
 import { api, client, localAuth, message, supabase } from './api'
 import { Checkin } from './checkin'
 import { localClock, shiftDay } from './model'
 import type { Workspace } from './model'
-import { Groups, History, Join, Settings, Today, validDay } from './pages'
+import { Groups, Join, Profile, Settings, Today, validDay } from './pages'
 import { Avatar, Notice } from './ui'
 import './style.css'
 
@@ -86,7 +86,7 @@ const navigation = [
   { href: '/', label: 'Today', icon: House },
   { href: '/check-in', label: 'Check in', icon: CalendarDays },
   { href: '/groups', label: 'Groups', icon: Users },
-  { href: '/history', label: 'History', icon: HistoryIcon },
+  { href: '/profile', label: 'Profile', icon: UserRound },
   { href: '/settings', label: 'Settings', icon: SettingsIcon },
 ]
 
@@ -117,7 +117,7 @@ function SignedIn({ session }: { session: Session }) {
       )}</nav>}
       <div className="sidebar-bottom">
         <div className="sidebar-private"><LockKeyhole size={16} /> Private groups</div>
-        <Link className="profile-link" to={profile ? '/settings' : location.pathname}><Avatar name={name} />
+        <Link className="profile-link" to={profile ? '/profile' : location.pathname}><Avatar name={name} />
           <span><strong>{name}</strong><small>Your account</small></span>
         </Link>
       </div>
@@ -134,7 +134,8 @@ function SignedIn({ session }: { session: Session }) {
               ? <Checkin key={day} day={day} today={today} workspace={workspace} refresh={refresh} />
               : <Navigate to={`/check-in?day=${checkinDay}`} replace />} />
             <Route path="/groups" element={<Groups workspace={workspace} today={today} userId={session.user.id} refresh={refresh} />} />
-            <Route path="/history" element={<History workspace={workspace} today={today} hour={hour} />} />
+            <Route path="/profile" element={<Profile workspace={workspace} today={today} hour={hour} refresh={refresh} />} />
+            <Route path="/history" element={<Navigate to="/profile" replace state={location.state} />} />
             <Route path="/settings" element={<Settings workspace={workspace} refresh={refresh} />} />
             <Route path="/join" element={<Join refresh={refresh} />} />
             <Route path="*" element={<Navigate to="/" replace />} />

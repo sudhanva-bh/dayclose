@@ -7,7 +7,6 @@ select public.save_settings('Boundary test', 'Asia/Kolkata', '{"phone":"Test pho
 
 do $$
 declare
-  team uuid := public.create_group('Boundary group');
   draft jsonb;
   path text;
   on_time date := current_date - 10;
@@ -19,7 +18,7 @@ begin
   insert into storage.objects (bucket_id, name, created_at)
   values ('checkin-screenshots', path, (on_time + 1 + time '00:59') at time zone 'Asia/Kolkata');
   items := jsonb_build_array(jsonb_build_object('slot', 'phone', 'minutes', 120, 'object_key', path));
-  perform public.publish_checkin((draft->>'id')::uuid, 0, items, array[team]);
+  perform public.save_checkin((draft->>'id')::uuid, 0, items);
   if not (select qualifies from dayclose.checkins where id = (draft->>'id')::uuid) then
     raise exception '12:59 a.m. must count even when published after the cutoff';
   end if;
@@ -29,7 +28,7 @@ begin
   insert into storage.objects (bucket_id, name, created_at)
   values ('checkin-screenshots', path, (late + 1 + time '01:00') at time zone 'Asia/Kolkata');
   items := jsonb_build_array(jsonb_build_object('slot', 'tab', 'minutes', 90, 'object_key', path));
-  perform public.publish_checkin((draft->>'id')::uuid, 0, items, array[team]);
+  perform public.save_checkin((draft->>'id')::uuid, 0, items);
   if (select qualifies from dayclose.checkins where id = (draft->>'id')::uuid) then
     raise exception '1:00 a.m. cannot count toward the streak';
   end if;
@@ -38,7 +37,7 @@ begin
   if not (select qualifies and timezone = 'Asia/Kolkata' from dayclose.checkins where day = on_time and owner_id = auth.uid()) then
     raise exception 'Changing timezone must preserve the published check-in';
   end if;
-  perform public.publish_checkin((draft->>'id')::uuid, 1, items, array[team]);
+  perform public.save_checkin((draft->>'id')::uuid, 1, items);
   if (select qualifies from dayclose.checkins where id = (draft->>'id')::uuid) then
     raise exception 'Editing a retired device must not change this credit';
   end if;

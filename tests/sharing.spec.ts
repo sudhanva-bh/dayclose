@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { createClient } from '@supabase/supabase-js'
-import type { Draft, Feed } from '../src/model'
+import type { ChatMessage, Draft, Feed } from '../src/model'
 
 const sample = 'examples/IMG-20261205-WA0001.jpg'
 const password = 'local-test-only-1234'
@@ -27,7 +27,7 @@ async function attach(page: Page, slot: string, minutes: string) {
   await page.getByLabel('Screen time in minutes').fill(minutes)
 }
 
-test('friends can publish device totals and only current members can read screenshots', async ({ browser, baseURL }, testInfo) => {
+test('profile check-ins stay private until shared and group members can chat', async ({ browser, baseURL }, testInfo) => {
   test.skip(!existsSync('.env.local') || !existsSync(sample), 'Requires local Supabase and the sample screenshots.')
   const { VITE_SUPABASE_URL: url, VITE_SUPABASE_PUBLISHABLE_KEY: key } = Object.fromEntries(
     readFileSync('.env.local', 'utf-8').trim().split(/\r?\n/).map(line => {
@@ -43,6 +43,16 @@ test('friends can publish device totals and only current members can read screen
     await register(a, 'Maya')
     await expect(a.getByRole('heading', { name: 'Hi, Maya.' })).toBeVisible()
     await a.screenshot({ path: testInfo.outputPath('today-desktop.png'), fullPage: true })
+    await a.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Check in' }).click()
+    await attach(a, 'Phone', '120')
+    await attach(a, 'Tab', '45')
+    await attach(a, 'Laptop', '20')
+    const day = await a.getByLabel('Reporting date').inputValue()
+    await a.getByRole('button', { name: 'Save to profile' }).click()
+    await expect(a.getByRole('heading', { name: 'Your profile' })).toBeVisible()
+    await expect(a.getByText('Check-in saved to your profile.')).toBeVisible()
+    await expect(a.getByText('Private check-in')).toBeVisible()
+
     await a.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Groups' }).click()
     await a.getByLabel('Group name').fill('Evening group')
     await a.getByRole('button', { name: 'Create group' }).click()
@@ -53,12 +63,6 @@ test('friends can publish device totals and only current members can read screen
     await register(b, 'Alex')
     await b.getByRole('button', { name: 'Accept invite' }).click()
     await expect(b.getByRole('heading', { name: 'Evening group' })).toBeVisible()
-
-    await a.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Check in' }).click()
-    await attach(a, 'Phone', '120')
-    await attach(a, 'Tab', '45')
-    await attach(a, 'Laptop', '20')
-    const day = await a.getByLabel('Reporting date').inputValue()
 
     function account(page: Page) {
       return page.evaluate(() => {
@@ -74,35 +78,66 @@ test('friends can publish device totals and only current members can read screen
     const outsider = createClient(url, key, { auth: { persistSession: false } })
     const { error: outsiderSignup } = await outsider.auth.signUp({ email: `outsider-${randomUUID()}@example.test`, password })
     expect(outsiderSignup).toBeNull()
-    const { data: pending, error: openError } = await owner.rpc('open_checkin', { report_day: day })
+    const { data: saved, error: openError } = await owner.rpc('open_checkin', { report_day: day })
     expect(openError).toBeNull()
-    const screenshot = (pending as Draft).uploads.phone!
+    const screenshot = (saved as Draft).entries.find(entry => entry.slot === 'phone')!.object_key
     expect(screenshot).toBeTruthy()
     expect((await member.storage.from('checkin-screenshots').download(screenshot)).error).not.toBeNull()
+    await expect(b.getByText(/No messages yet/)).toBeVisible()
 
-    await a.getByRole('button', { name: 'Publish check-in' }).click()
-    await expect(a.getByText('Check-in shared with your selected groups.')).toBeVisible()
-    await expect(a.getByText('3h 5m').last()).toBeVisible()
-    await b.goto(`/groups?id=${groupId}&day=${day}`)
+    await a.goto('/profile')
+    await a.getByRole('button', { name: 'Share as accomplishment' }).click()
+    await a.getByRole('checkbox', { name: 'Evening group' }).check()
+    await a.getByRole('button', { name: 'Share to group chat' }).click()
+    await expect(a.getByText('Accomplishment shared in the selected group chats.')).toBeVisible()
+    await expect(b.getByText('Accomplishment', { exact: true })).toBeVisible()
     await expect(b.getByText('3h 5m')).toBeVisible()
     await b.getByRole('button', { name: 'Screenshot', exact: true }).first().click()
     await expect(b.getByRole('dialog').getByRole('img')).toBeVisible()
     await b.getByRole('button', { name: 'Close screenshot' }).click()
 
+    await b.getByLabel('Message', { exact: true }).fill('Nice check-in!')
+    await b.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect(b.getByText('Nice check-in!')).toBeVisible()
+    await a.goto(`/groups?id=${groupId}`)
+    await expect(a.getByText('Nice check-in!')).toBeVisible()
+    await a.getByLabel('Message', { exact: true }).fill('Thanks, Alex.')
+    await a.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect(b.getByText('Thanks, Alex.')).toBeVisible()
+
     await b.goto(`/check-in?day=${day}`)
     await attach(b, 'Phone', '80')
-    await b.getByRole('button', { name: 'Publish check-in' }).click()
-    await expect(b.getByText('Check-in shared with your selected groups.')).toBeVisible()
+    await b.getByRole('button', { name: 'Save to profile' }).click()
+    await b.getByRole('button', { name: 'Share as accomplishment' }).click()
+    await b.getByRole('checkbox', { name: 'Evening group' }).check()
+    await b.getByRole('button', { name: 'Share to group chat' }).click()
+    await expect(b.getByText('Accomplishment shared in the selected group chats.')).toBeVisible()
     const { data: feed } = await owner.rpc('group_feed', { target_group: groupId, report_day: day })
     expect((feed as Feed).posts).toHaveLength(2)
+    expect((await owner.rpc('set_checkin_groups', { target_id: (saved as Draft).id, group_ids: [groupId] })).error).toBeNull()
+    const { data: messages } = await owner.rpc('get_group_chat', { target_group: groupId })
+    expect((messages as ChatMessage[]).filter(item => item.accomplishment)).toHaveLength(2)
     expect((await outsider.rpc('group_feed', { target_group: groupId, report_day: day })).error).not.toBeNull()
+    expect((await outsider.rpc('get_group_chat', { target_group: groupId })).error).not.toBeNull()
     expect((await outsider.storage.from('checkin-screenshots').download(screenshot)).error).not.toBeNull()
 
-    await a.goto(`/groups?id=${groupId}&day=${day}`)
+    await a.goto('/profile')
+    await a.getByRole('button', { name: 'Manage sharing' }).click()
+    await a.getByRole('checkbox', { name: 'Evening group' }).uncheck()
+    await a.getByRole('button', { name: 'Remove shares' }).click()
+    await expect(a.getByText('This check-in is now private.')).toBeVisible()
+    expect((await member.storage.from('checkin-screenshots').download(screenshot)).error).not.toBeNull()
+    const { data: remaining } = await owner.rpc('get_group_chat', { target_group: groupId })
+    expect((remaining as ChatMessage[]).filter(item => item.accomplishment)).toHaveLength(1)
+
+    await a.goto(`/groups?id=${groupId}`)
     await a.getByRole('button', { name: 'Remove Alex' }).click()
     await a.getByRole('button', { name: 'Confirm', exact: true }).click()
     await expect(a.getByRole('button', { name: 'Remove Alex' })).toHaveCount(0)
-    expect((await member.storage.from('checkin-screenshots').download(screenshot)).error).not.toBeNull()
+    expect((await member.rpc('get_group_chat', { target_group: groupId })).error).not.toBeNull()
+    expect((await member.rpc('send_group_message', {
+      target_group: groupId, message_body: 'I have left', client_message_id: randomUUID(),
+    })).error).not.toBeNull()
     expect((await member.rpc('accept_invite', { invite_token: new URL(invite).searchParams.get('invite') })).error).not.toBeNull()
   } finally {
     await a.close()

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowDownRight, ArrowRight, CalendarCheck, Check, Clock3, Copy, Flame, Link2, LogOut, Plus, UserMinus, Users, Zap } from 'lucide-react'
+import { ArrowDownRight, ArrowRight, CalendarCheck, Check, Clock3, Copy, Flame, Link2, LogOut, Plus, Trophy, UserMinus, Users, Zap } from 'lucide-react'
 import { api, client, message } from './api'
+import { GroupChat } from './chat'
 import { durationLabel, formatDay, postTotal, slotLabels, slots, streaks } from './model'
-import type { Devices, Feed, Group, Workspace } from './model'
+import type { Devices, Feed, Group, ProfilePost, Workspace } from './model'
 import { Avatar, CheckinButton, DayControl, DeviceIcon, Empty, Notice, PageHeading, PostCard, SectionTitle, WeekChart } from './ui'
 
 function useFeed(group: string | undefined, day: string, version = 0) {
@@ -67,6 +68,7 @@ export function Groups({ workspace, today, userId, refresh }: {
   workspace: Workspace; today: string; userId: string; refresh: () => Promise<void>
 }) {
   const [search, setSearch] = useSearchParams()
+  const checkins = search.get('view') === 'checkins' || (search.has('day') && !search.has('view'))
   const day = validDay(search.get('day'), today) ?? today
   const group = workspace.groups.find(group => group.id === search.get('id')) ?? workspace.groups[0]
   const [name, setName] = useState('')
@@ -94,7 +96,7 @@ export function Groups({ workspace, today, userId, refresh }: {
 
   return <>
     <PageHeading title="Groups" action={<button className="button primary" onClick={() => setCreateOpen(open => !open)}><Plus size={18} /> New group</button>}>
-      See the check-ins shared with your private groups.
+      Chat with friends and see the accomplishments shared with your private groups.
     </PageHeading>
     {createOpen && <form className="panel create-group" onSubmit={event => { event.preventDefault(); void create() }}>
       <label className="field">Group name<input required maxLength={60} placeholder="e.g. The evening crew" value={name} onChange={event => setName(event.target.value)} /></label>
@@ -103,12 +105,18 @@ export function Groups({ workspace, today, userId, refresh }: {
     </form>}
     {workspace.groups.length > 1 && <nav className="pill-list" aria-label="Your groups">{workspace.groups.map(item =>
       <button className={item.id === group?.id ? 'selected' : ''} key={item.id}
-        onClick={() => setSearch({ id: item.id, day })}>{item.name}</button>
+        onClick={() => setSearch(checkins ? { id: item.id, view: 'checkins', day } : { id: item.id })}>{item.name}</button>
     )}</nav>}
     {group && <div className="groups-layout">
       <section className="posts">
-        <SectionTitle title={group.name}><DayControl value={day} max={today} change={value => setSearch({ id: group.id, day: value })} /></SectionTitle>
-        {feedError ? <Notice error>{feedError}</Notice> : feed ? (feed.posts.length
+        <SectionTitle title={group.name} />
+        <nav className="pill-list view-tabs" aria-label="Group view">
+          <button className={!checkins ? 'selected' : ''} aria-pressed={!checkins} onClick={() => setSearch({ id: group.id, view: 'chat' })}>Chat</button>
+          <button className={checkins ? 'selected' : ''} aria-pressed={checkins} onClick={() => setSearch({ id: group.id, view: 'checkins', day })}>Check-ins</button>
+        </nav>
+        {checkins && <DayControl value={day} max={today} change={value => setSearch({ id: group.id, view: 'checkins', day: value })} />}
+        {!checkins ? <GroupChat key={group.id} groupId={group.id} userId={userId} />
+          : feedError ? <Notice error>{feedError}</Notice> : feed ? (feed.posts.length
           ? feed.posts.map(post => <PostCard key={post.id} post={post} own={post.owner_id === userId} />)
           : <div className="panel"><Empty href={`/check-in?day=${day}`} label="Add a check-in">No check-ins for {formatDay(day)} yet.</Empty></div>)
           : <Notice>Loading check-ins…</Notice>}
@@ -216,11 +224,13 @@ export function validDay(value: string | null, today: string) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : null
 }
 
-export function History({ workspace, today, hour }: { workspace: Workspace; today: string; hour: number }) {
+export function Profile({ workspace, today, hour, refresh }: {
+  workspace: Workspace; today: string; hour: number; refresh: () => Promise<void>
+}) {
   const streak = streaks(workspace.posts, today, hour)
   const location = useLocation()
   return <>
-    <PageHeading title="History" action={<CheckinButton day={today} />}>Review past check-ins and your weekly screen time.</PageHeading>
+    <PageHeading title="Your profile" action={<CheckinButton day={today} />}>Review your screen time and choose which check-ins to share with friends.</PageHeading>
     {location.state?.status && <Notice>{location.state.status}</Notice>}
     <div className="dashboard-grid history-grid">
       <WeekChart posts={workspace.posts} today={today} />
@@ -232,10 +242,69 @@ export function History({ workspace, today, hour }: { workspace: Workspace; toda
     </div>
     <section className="posts">
       <SectionTitle title="Past check-ins" />
-      {workspace.posts.length ? workspace.posts.map(post => <PostCard key={post.id} post={post} own />)
-        : <div className="panel"><Empty href={`/check-in?day=${today}`} label="Start today’s check-in">Your published check-ins will appear here.</Empty></div>}
+      {workspace.posts.length ? workspace.posts.map(post =>
+        <ProfileCheckin key={post.id} post={post} groups={workspace.groups} refresh={refresh} />)
+        : <div className="panel"><Empty href={`/check-in?day=${today}`} label="Start today’s check-in">Your saved check-ins will appear here.</Empty></div>}
     </section>
   </>
+}
+
+function ProfileCheckin({ post, groups, refresh }: { post: ProfilePost; groups: Group[]; refresh: () => Promise<void> }) {
+  const shared = post.group_ids ?? []
+  const [open, setOpen] = useState(false)
+  const [selected, setSelected] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [status, setStatus] = useState('')
+  const known = groups.filter(group => shared.includes(group.id))
+
+  return <div className="profile-checkin">
+    <PostCard post={post} own />
+    <div className="panel share-panel">
+      <div className="share-panel-heading">
+        <div>
+          <strong>{shared.length ? 'Shared accomplishment' : 'Private check-in'}</strong>
+          <p className="muted">{shared.length
+            ? <>Shared with {known.length ? known.map(group => group.name).join(', ') : 'a group you previously joined'}.</>
+            : 'Visible to you on your profile.'}</p>
+        </div>
+        <button className="button secondary" aria-expanded={open} onClick={() => {
+          setSelected(known.map(group => group.id))
+          setStatus('')
+          setError('')
+          setOpen(value => !value)
+        }}><Trophy size={17} /> {shared.length ? 'Manage sharing' : 'Share as accomplishment'}</button>
+      </div>
+      {open && <form onSubmit={async event => {
+        event.preventDefault()
+        setBusy(true)
+        setError('')
+        try {
+          await api.setCheckinGroups(post.id, selected)
+          await refresh()
+          setOpen(false)
+          setStatus(selected.length ? 'Accomplishment shared in the selected group chats.' : 'This check-in is now private.')
+        } catch (error) {
+          setError(message(error))
+        } finally {
+          setBusy(false)
+        }
+      }}>
+        {groups.length ? <fieldset className="group-checks">
+          <legend>Share with</legend>
+          {groups.map(group => <label key={group.id}><input type="checkbox" checked={selected.includes(group.id)}
+            onChange={event => setSelected(current => event.target.checked
+              ? [...current, group.id] : current.filter(id => id !== group.id))} /> {group.name}</label>)}
+        </fieldset> : <Empty href="/groups" label="Create or join a group">You can share with groups you belong to.</Empty>}
+        {selected.length > 0 && <p className="helper">Group members can see the total, device times, and screenshots.</p>}
+        {(selected.length > 0 || shared.length > 0) && <button className="button primary" disabled={busy}>
+          {busy ? 'Saving…' : selected.length ? 'Share to group chat' : 'Remove shares'}
+        </button>}
+        {error && <Notice error>{error}</Notice>}
+      </form>}
+      {status && <Notice>{status}</Notice>}
+    </div>
+  </div>
 }
 
 export function Settings({ workspace, refresh, initialName }: {

@@ -17,9 +17,18 @@ export type Post = {
   entries: Entry[]
 }
 export type Draft = Post & { group_ids: string[]; uploads: Devices }
+export type ProfilePost = Post & { group_ids: string[] }
 export type Member = { id: string; name: string }
 export type Feed = { members: Member[]; posts: Post[] }
-export type Workspace = { profile: Profile | null; devices: Devices; groups: Group[]; posts: Post[]; storage_bytes: number }
+export type ChatMessage = {
+  id: number
+  sender_id: string
+  author: string
+  body: string | null
+  created_at: string
+  accomplishment: Post | null
+}
+export type Workspace = { profile: Profile | null; devices: Devices; groups: Group[]; posts: ProfilePost[]; storage_bytes: number }
 
 export function localClock(timeZone: string, now = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', {

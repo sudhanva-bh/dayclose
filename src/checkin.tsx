@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, Check, Clock3, Eye, ImagePlus, LockKeyhole, ScanLine, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Clock3, ImagePlus, LockKeyhole, ScanLine, Trash2 } from 'lucide-react'
 import { api, message } from './api'
 import { dateHintMatches, durationLabel, formatDay, slotLabels, slots } from './model'
 import type { Draft, EntryInput, Slot, Workspace } from './model'
 import { prepareScreenshot, recognizeLocal } from './ocr'
-import { DayControl, DeviceIcon, Empty, Notice, PageHeading, Screenshot, SectionTitle } from './ui'
+import { DayControl, DeviceIcon, Notice, PageHeading, Screenshot, SectionTitle } from './ui'
 
 type DeviceDraft = {
   path?: string
@@ -54,7 +54,7 @@ export function Checkin({ day, today, workspace, refresh }: {
     <Link className="text-link back-link" to="/"><ArrowLeft size={16} /> Back to Today</Link>
     <PageHeading title={draft?.published_at ? 'Edit check-in' : 'Daily check-in'}
       action={<DayControl value={day} max={today} change={value => navigate(`/check-in?day=${value}`)} />}>
-      Upload each device’s daily screenshot and review the times before sharing.
+      Upload each device’s daily screenshot and review the times before saving.
     </PageHeading>
     {error ? <Notice error>{error}</Notice> : draft
       ? <Editor draft={draft} workspace={workspace} refresh={refresh} />
@@ -66,9 +66,6 @@ function Editor({ draft, workspace, refresh }: { draft: Draft; workspace: Worksp
   const navigate = useNavigate()
   const [devices, setDevices] = useState(() => initialDevices(draft))
   const [active, setActive] = useState<Slot>('phone')
-  const [groups, setGroups] = useState(() => draft.published_at
-    ? draft.group_ids.filter(id => workspace.groups.some(group => group.id === id))
-    : workspace.groups.slice(0, 1).map(group => group.id))
   const [busy, setBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [error, setError] = useState('')
@@ -110,7 +107,7 @@ function Editor({ draft, workspace, refresh }: { draft: Draft; workspace: Worksp
             ...items[slot],
             minutes: items[slot].minutes || (result.minutes === null ? '' : String(result.minutes)),
             dateHint: result.dateHint ?? undefined,
-            notice: result.minutes === null ? 'No reliable total found. Enter the minutes from your screenshot.' : 'Review the detected total before sharing.',
+            notice: result.minutes === null ? 'No reliable total found. Enter the minutes from your screenshot.' : 'Review the detected total before saving.',
             reading: false,
           },
         }))
@@ -128,16 +125,16 @@ function Editor({ draft, workspace, refresh }: { draft: Draft; workspace: Worksp
     }
   }
 
-  async function publish() {
+  async function save() {
     setBusy(true)
     setError('')
     try {
       const entries = attached.map(slot => ({
         slot, object_key: devices[slot].path!, minutes: deviceMinutes(devices[slot].minutes)!,
       })) satisfies EntryInput[]
-      const unused = await api.publish(draft, entries, groups)
+      const unused = await api.saveCheckin(draft, entries)
       await Promise.all([api.removeFiles(unused), refresh()])
-      navigate('/history', { state: { status: 'Check-in shared with your selected groups.' } })
+      navigate('/profile', { state: { status: 'Check-in saved to your profile.' } })
     } catch (error) {
       setError(message(error))
     } finally {
@@ -151,7 +148,7 @@ function Editor({ draft, workspace, refresh }: { draft: Draft; workspace: Worksp
     try {
       const files = await api.deleteCheckin(draft.id)
       await Promise.all([api.removeFiles(files), refresh()])
-      navigate('/history', { state: { status: 'Check-in deleted.' } })
+      navigate('/profile', { state: { status: 'Check-in deleted.' } })
     } catch (error) {
       setError(message(error))
     } finally {
@@ -204,20 +201,15 @@ function Editor({ draft, workspace, refresh }: { draft: Draft; workspace: Worksp
       </div>}
     </section>
     <aside className="panel publish-panel">
-      <SectionTitle title="Share check-in"><span className="spread-icon"><Eye size={18} /></span></SectionTitle>
+      <SectionTitle title="Review check-in"><span className="spread-icon"><LockKeyhole size={18} /></span></SectionTitle>
       <p className="muted">{formatDay(draft.day, { weekday: 'long', month: 'long', day: 'numeric' })}</p>
       <strong className="publish-total">{attached.length ? durationLabel(total) : '—'}</strong>
       <small className="muted">Summed device time</small>
-      <fieldset className="group-checks">
-        <legend>Share with</legend>
-        {workspace.groups.length ? workspace.groups.map(group => <label key={group.id}>
-          <input type="checkbox" disabled={busy} checked={groups.includes(group.id)} onChange={event =>
-            setGroups(current => event.target.checked ? [...current, group.id] : current.filter(id => id !== group.id))} /> {group.name}
-        </label>) : <Empty href="/groups" label="Create or join a group">You need a group to share this check-in.</Empty>}
-      </fieldset>
-      <p className="helper"><LockKeyhole size={15} /> Members of the selected groups can see your total, device times, and screenshots.</p>
-      <button className="button primary full" disabled={!ready || uploading || busy || !groups.length} onClick={() => void publish()}>
-        {busy ? 'Saving…' : draft.published_at ? 'Save changes' : 'Publish check-in'} <ArrowRight size={17} />
+      <p className="helper"><LockKeyhole size={15} /> {draft.group_ids.length
+        ? 'Changes will also appear in groups where you shared this check-in.'
+        : 'This check-in stays on your profile until you share it.'}</p>
+      <button className="button primary full" disabled={!ready || uploading || busy} onClick={() => void save()}>
+        {busy ? 'Saving…' : draft.published_at ? 'Save changes' : 'Save to profile'} <ArrowRight size={17} />
       </button>
       {error && <Notice error>{error}</Notice>}
       <p className="helper"><Clock3 size={15} /> For your streak, upload a screenshot before 1:00 a.m. the next day.</p>
