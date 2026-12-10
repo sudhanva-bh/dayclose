@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowDownRight, ArrowRight, CalendarCheck, Check, Clock3, Copy, Flame, Link2, LogOut, Plus, Target, Trophy, UserMinus, Users, Zap } from 'lucide-react'
+import { ArrowDownRight, ArrowLeft, ArrowRight, CalendarCheck, Check, Clock3, Copy, Flame, Link2, LogOut, Plus, Search, Target, Trophy, UserMinus, Users, Zap } from 'lucide-react'
 import { api, client, message } from './api'
+import { ChallengeSummary, GroupChallenges } from './challenges'
 import { GroupChat } from './chat'
 import { DeviceBreakdown, Heatmap, ProgressCard } from './insights'
 import { periodStats } from './metrics'
+import { ProfileControls, ProfileSocial } from './profile-social'
+import { GroupBadges, useSocial } from './social'
 import { durationLabel, formatDay, postTotal, slotLabels, slots, streaks } from './model'
 import type { Devices, Feed, Group, ProfilePost, Workspace } from './model'
-import { Avatar, CheckinButton, DayControl, DeviceIcon, Empty, Notice, PageHeading, PostCard, SectionTitle, WeekChart } from './ui'
+import { ActionDialog, Avatar, CheckinButton, DayControl, DeviceIcon, Empty, Notice, PageHeading, PostCard, SectionTitle, WeekChart } from './ui'
 
 function useFeed(group: string | undefined, day: string, version = 0) {
   const [result, setResult] = useState<{ key: string; feed?: Feed; error?: string }>()
@@ -39,7 +42,7 @@ export function Today({ workspace, today, checkinDay, hour }: {
       <div className="hero-content">
         <span className="hero-label"><span /> {current ? 'CHECK-IN COMPLETE' : 'DAILY CHECK-IN'}</span>
         <h2>{current ? 'Check-in complete.' : 'Ready for your daily check-in?'}</h2>
-        <p>{current ? 'Review your screenshots or update your device times.' :
+        <p>{current ? 'Review your saved totals and share them with your groups.' :
           'Log your screen time to earn XP and keep your streak going.'}</p>
         <Link className="button hero-button" to={`/check-in?day=${checkinDay}`}>{current ? 'Review check-in' : 'Start check-in'} <ArrowRight size={18} /></Link>
       </div>
@@ -75,6 +78,7 @@ export function Today({ workspace, today, checkinDay, hour }: {
       <Heatmap posts={workspace.posts} today={today} />
       <ProgressCard posts={workspace.posts} longest={streak.longest} />
     </div>
+    <div className="insight-grid"><ChallengeSummary today={today} /></div>
   </>
 }
 
@@ -82,15 +86,22 @@ export function Groups({ workspace, today, userId, refresh }: {
   workspace: Workspace; today: string; userId: string; refresh: () => Promise<void>
 }) {
   const [search, setSearch] = useSearchParams()
-  const checkins = search.get('view') === 'checkins' || (search.has('day') && !search.has('view'))
+  const view = search.get('view') ?? (search.has('day') ? 'checkins' : 'chat')
   const day = validDay(search.get('day'), today) ?? today
   const group = workspace.groups.find(group => group.id === search.get('id')) ?? workspace.groups[0]
   const [name, setName] = useState('')
-  const [createOpen, setCreateOpen] = useState(!group)
+  const [createOpen, setCreateOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [version, setVersion] = useState(0)
+  const [filter, setFilter] = useState('')
+  const { data: inbox, reload: refreshInbox } = useSocial(api.groupInbox, 12_000)
+  const mobileOpen = Boolean(search.get('id')) && search.get('list') !== '1'
   const { feed, error: feedError } = useFeed(group?.id, day, version)
+  const inboxByGroup = new Map(inbox?.map(item => [item.group_id, item]))
+  const query = filter.trim().toLowerCase()
+  const listed = workspace.groups.filter(item => item.name.toLowerCase().includes(query)).sort((a,b) =>
+    (inboxByGroup.get(b.id)?.sent_at ?? '').localeCompare(inboxByGroup.get(a.id)?.sent_at ?? ''))
 
   async function create() {
     setBusy(true)
@@ -109,37 +120,62 @@ export function Groups({ workspace, today, userId, refresh }: {
   }
 
   return <>
-    <PageHeading title="Groups" action={<button className="button primary" onClick={() => setCreateOpen(open => !open)}><Plus size={18} /> New group</button>}>
-      Chat with friends and see the accomplishments shared with your private groups.
-    </PageHeading>
-    {createOpen && <form className="panel create-group" onSubmit={event => { event.preventDefault(); void create() }}>
-      <label className="field">Group name<input required maxLength={60} placeholder="e.g. The evening crew" value={name} onChange={event => setName(event.target.value)} /></label>
-      <button className="button primary" disabled={busy || !name.trim()}>{busy ? 'Creating…' : 'Create group'}</button>
-      {error && <Notice error>{error}</Notice>}
-    </form>}
-    {workspace.groups.length > 1 && <nav className="pill-list" aria-label="Your groups">{workspace.groups.map(item =>
-      <button className={item.id === group?.id ? 'selected' : ''} key={item.id}
-        onClick={() => setSearch(checkins ? { id: item.id, view: 'checkins', day } : { id: item.id })}>{item.name}</button>
-    )}</nav>}
-    {group && <div className="groups-layout">
-      <section className="posts">
-        <SectionTitle title={group.name} />
-        <nav className="pill-list view-tabs" aria-label="Group view">
-          <button className={!checkins ? 'selected' : ''} aria-pressed={!checkins} onClick={() => setSearch({ id: group.id, view: 'chat' })}>Chat</button>
-          <button className={checkins ? 'selected' : ''} aria-pressed={checkins} onClick={() => setSearch({ id: group.id, view: 'checkins', day })}>Check-ins</button>
-        </nav>
-        {checkins && <DayControl value={day} max={today} change={value => setSearch({ id: group.id, view: 'checkins', day: value })} />}
-        {!checkins ? <GroupChat key={group.id} groupId={group.id} userId={userId} />
-          : feedError ? <Notice error>{feedError}</Notice> : feed ? (feed.posts.length
-          ? feed.posts.map(post => <PostCard key={post.id} post={post} own={post.owner_id === userId} />)
-          : <div className="panel"><Empty href={`/check-in?day=${day}`} label="Add a check-in">No check-ins for {formatDay(day)} yet.</Empty></div>)
-          : <Notice>Loading check-ins…</Notice>}
-      </section>
-      <GroupMembers key={group.id} group={group} feed={feed} userId={userId} refresh={async () => {
-        await refresh()
-        setVersion(current => current + 1)
-      }} />
-    </div>}
+    {createOpen && <ActionDialog title="New group" busy={busy} onClose={() => setCreateOpen(false)}>
+      <form className="dialog-form" onSubmit={event => { event.preventDefault(); void create() }}>
+        <label className="field">Group name<input required maxLength={60} placeholder="e.g. The evening crew" value={name} onChange={event => setName(event.target.value)} /></label>
+        {error && <Notice error>{error}</Notice>}
+        <button className="button primary" disabled={busy || !name.trim()}>{busy ? 'Creating…' : 'Create group'}</button>
+      </form>
+    </ActionDialog>}
+    <div className={`panel groups-inbox ${mobileOpen ? 'conversation-open' : ''}`}>
+      <aside className="conversation-list">
+        <header className="conversation-list-header"><h1>Groups</h1>
+          <button type="button" className="icon-button" aria-label="New group" title="New group" onClick={() => {
+            setName('')
+            setError('')
+            setCreateOpen(true)
+          }}><Plus size={20} /></button>
+        </header>
+        <label className="conversation-search"><Search size={16} /><input aria-label="Search groups" value={filter}
+          placeholder="Search groups" onChange={event => setFilter(event.target.value)} /></label>
+        <nav aria-label="Your groups">{listed.map(item =>
+          <button className={item.id === group?.id ? 'selected' : ''} aria-pressed={item.id === group?.id} key={item.id}
+            onClick={() => setSearch({ id: item.id, view: 'chat' })}>
+            <Avatar name={item.name} size="large" /><span className="conversation-preview"><strong>{item.name}</strong>
+              <small>{inboxByGroup.get(item.id)?.preview ?? 'Private group'}</small></span>
+          </button>
+        )}</nav>
+        {filter && !listed.length && <Empty>No matching groups.</Empty>}
+      </aside>
+      <div className="conversation-view">
+        {group ? <>
+          <header className="conversation-header">
+            <button className="icon-button conversation-back" aria-label="Back to chats"
+              onClick={() => setSearch({ id: group.id, view, list: '1' })}><ArrowLeft size={19} /></button>
+            <Avatar name={group.name} size="large" />
+            <div><h2>{group.name}</h2>{feed && <small>{feed.members.length} {feed.members.length === 1 ? 'member' : 'members'}</small>}</div>
+          </header>
+          <nav className="conversation-tabs" aria-label="Group view">
+            {[['chat','Chat'],['checkins','Check-ins'],['challenges','Challenges'],['members','Members']].map(([key,label]) =>
+              <button key={key} className={view === key ? 'selected' : ''} aria-pressed={view === key}
+                onClick={() => setSearch(key === 'checkins' ? { id: group.id, view: key, day } : { id: group.id, view: key })}>{label}</button>)}
+          </nav>
+          {view === 'challenges' ? <GroupChallenges key={group.id} group={group} today={today} memberCount={feed?.members.length ?? 0} />
+            : view === 'members' ? <div className="conversation-content">
+              <GroupMembers key={group.id} group={group} feed={feed} userId={userId} refresh={async () => {
+                await refresh()
+                setVersion(current => current + 1)
+              }} /><GroupBadges key={`badges-${group.id}`} group={group} userId={userId} />
+            </div> : view === 'checkins' ? <div className="posts conversation-content">
+              <DayControl value={day} max={today} change={value => setSearch({ id: group.id, view: 'checkins', day: value })} />
+              {feedError ? <Notice error>{feedError}</Notice> : feed ? (feed.posts.length
+                ? feed.posts.map(post => <PostCard key={post.id} post={post} own={post.owner_id === userId} />)
+                : <Empty href={`/check-in?day=${day}`} label="Add a check-in">No check-ins for {formatDay(day)} yet.</Empty>)
+                : <Notice>Loading check-ins…</Notice>}
+            </div> : <GroupChat key={group.id} groupId={group.id} userId={userId} today={today} members={feed?.members} onActivity={refreshInbox} />}
+        </> : <Empty>Create a group to start a conversation.</Empty>}
+      </div>
+    </div>
   </>
 }
 
@@ -182,7 +218,7 @@ function GroupMembers({ group, feed, userId, refresh }: { group: Group; feed?: F
   return <aside className="panel group-card">
     <SectionTitle title="Members"><span className="spread-icon"><Users size={18} /></span></SectionTitle>
     <ul className="people-list">{feed?.members.map(member => <li key={member.id}>
-      <Avatar name={member.name} /><strong>{member.name}</strong>
+      <Avatar name={member.name} /><strong><Link to={`/profile/${member.id}`}>{member.name}</Link></strong>
       {member.id === group.owner_id ? <span className="tag quiet">Owner</span> : owner &&
         <button className="icon-button" aria-label={`Remove ${member.name}`} onClick={() => setConfirm(member.id)}><UserMinus size={16} /></button>}
     </li>)}</ul>
@@ -238,14 +274,15 @@ export function validDay(value: string | null, today: string) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : null
 }
 
-export function Profile({ workspace, today, hour, refresh }: {
-  workspace: Workspace; today: string; hour: number; refresh: () => Promise<void>
+export function Profile({ workspace, today, hour, refresh, userId }: {
+  workspace: Workspace; today: string; hour: number; refresh: () => Promise<void>; userId: string
 }) {
   const streak = streaks(workspace.posts, today, hour)
   const location = useLocation()
   return <>
     <PageHeading title="Your profile" action={<CheckinButton day={today} />}>Review your screen time and choose which check-ins to share with friends.</PageHeading>
     {location.state?.status && <Notice>{location.state.status}</Notice>}
+    {workspace.profile && <div className="history-grid"><ProfileControls profile={workspace.profile} userId={userId} refresh={refresh} /></div>}
     <div className="dashboard-grid history-grid">
       <WeekChart posts={workspace.posts} today={today} />
       <section className="panel streak-panel">
@@ -258,6 +295,7 @@ export function Profile({ workspace, today, hour, refresh }: {
       <Heatmap posts={workspace.posts} today={today} />
       <DeviceBreakdown posts={workspace.posts} today={today} />
     </div>
+    <ProfileSocial groups={workspace.groups} userId={userId} today={today} />
     <section className="posts">
       <SectionTitle title="Past check-ins" />
       {workspace.posts.length ? workspace.posts.map(post =>

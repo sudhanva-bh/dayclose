@@ -2,7 +2,33 @@ export const slots = ['phone', 'tab', 'laptop'] as const
 export type Slot = typeof slots[number]
 export const slotLabels: Record<Slot, string> = { phone: 'Phone', tab: 'Tab', laptop: 'Laptop' }
 export type Devices = Partial<Record<Slot, string>>
-export type Profile = { name: string; timezone: string }
+export const avatarStyles = ['initials', 'leaf', 'moon', 'spark', 'flame'] as const
+export type AvatarStyle = typeof avatarStyles[number]
+export type Appearance = { avatar_style?: AvatarStyle; avatar_path?: string | null }
+export type Profile = Appearance & { name: string; timezone: string; profile_visible: boolean }
+export type Badge = { title: string; source: string }
+export type BadgeRule = { id: string; title: string; streak_days: number }
+export type VisibleProfile = Appearance & {
+  id: string; name: string; badges: Badge[]; usage: { day: string; minutes: number; qualifies: boolean }[]
+}
+export type GoalKind = 'days' | 'minutes'
+export type Goal = { id: string; title: string; kind: GoalKind; target: number; start_day: string; progress: number | null }
+export type WeeklyRecap = {
+  kind: 'recap'; week_start: string; days: number; previous_days: number; average: number | null; previous_average: number | null
+}
+export type Poke = { kind: 'poke'; target_id: string; target_name: string; day: string }
+export type ChallengeInput = { title: string; description: string; start: string; end: string; cap: number }
+export type GroupChallengeMode = 'combined' | 'per_member'
+export type Challenge = {
+  id: string; title: string; description: string; start_day: string; end_day: string; deadline: string; daily_cap: number
+  days_logged: number; days_met: number; status: 'active' | 'completed' | 'missed' | 'incomplete'
+}
+export type GroupChallenge = Challenge & { mode: GroupChallengeMode; participant_count: number }
+export type Duel = {
+  kind: 'duel'; id: string; creator_id: string; participant_id: string; creator: string; participant: string
+  start_day: string; end_day: string; creator_done: boolean; participant_done: boolean
+  status: 'pending' | 'accepted' | 'declined' | 'completed' | 'expired'
+}
 export type Group = { id: string; name: string; owner_id: string }
 export type EntryInput = { slot: Slot; minutes: number; object_key: string }
 export type Entry = EntryInput & { device_name: string }
@@ -20,13 +46,14 @@ export type Draft = Post & { group_ids: string[]; uploads: Devices }
 export type ProfilePost = Post & { group_ids: string[] }
 export type Member = { id: string; name: string }
 export type Feed = { members: Member[]; posts: Post[] }
-export type ChatMessage = {
+export type ChatMessage = Appearance & {
   id: number
   sender_id: string
   author: string
   body: string | null
   created_at: string
   accomplishment: Post | null
+  activity?: Poke | WeeklyRecap | Duel | null
 }
 export type Workspace = { profile: Profile | null; devices: Devices; groups: Group[]; posts: ProfilePost[]; storage_bytes: number }
 

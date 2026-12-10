@@ -1,14 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { MessageCircle, Send, Trophy } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Bell, ChevronDown, Plus, Send, Swords, Trophy } from 'lucide-react'
 import { api, message } from './api'
-import type { ChatMessage } from './model'
-import { Avatar, Empty, Notice, PostCard, SectionTitle } from './ui'
+import { durationLabel, formatDay, postTotal, shiftDay } from './model'
+import type { ChatMessage, Duel, Member, Post } from './model'
+import { PokeNote, RecapSummary } from './social'
+import { ActionDialog, Avatar, CheckinDevices, Empty, Notice } from './ui'
 
 const pageSize = 50
 const refreshMs = 8_000
 const messageTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+type ChatAction = 'poke' | 'duel'
 
-export function GroupChat({ groupId, userId }: { groupId: string; userId: string }) {
+export function GroupChat({ groupId, userId, today, members = [], onActivity }: {
+  groupId: string; userId: string; today: string; members?: Member[]; onActivity: () => void
+}) {
   const [cursors, setCursors] = useState<number[]>([])
   const before = cursors.at(-1)
   const [messages, setMessages] = useState<ChatMessage[]>()
@@ -17,7 +23,11 @@ export function GroupChat({ groupId, userId }: { groupId: string; userId: string
   const [body, setBody] = useState('')
   const [sending, setSending] = useState(false)
   const [version, setVersion] = useState(0)
+  const [action, setAction] = useState<ChatAction>()
+  const others = members.filter(member => member.id !== userId)
   const list = useRef<HTMLDivElement>(null)
+  const menu = useRef<HTMLDetailsElement>(null)
+  const menuTrigger = useRef<HTMLElement>(null)
   const follow = useRef(true)
   const pending = useRef<{ text: string; id: string }>(null)
 
@@ -57,6 +67,21 @@ export function GroupChat({ groupId, userId }: { groupId: string; userId: string
     if (messages && list.current && follow.current) list.current.scrollTop = list.current.scrollHeight
   }, [messages])
 
+  useEffect(() => {
+    const dismiss = (event: PointerEvent) => {
+      if (menu.current?.open && !menu.current.contains(event.target as Node)) menu.current.open = false
+    }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [])
+
+  function showLatest() {
+    follow.current = true
+    setCursors([])
+    setVersion(value => value + 1)
+    onActivity()
+  }
+
   async function send() {
     const text = body.trim()
     if (!text || sending) return
@@ -68,9 +93,7 @@ export function GroupChat({ groupId, userId }: { groupId: string; userId: string
       await api.sendMessage(groupId, text, id)
       pending.current = null
       setBody('')
-      follow.current = true
-      if (before) setCursors([])
-      setVersion(value => value + 1)
+      showLatest()
     } catch (error) {
       setSendError(message(error))
     } finally {
@@ -78,8 +101,21 @@ export function GroupChat({ groupId, userId }: { groupId: string; userId: string
     }
   }
 
-  return <section className="panel chat-panel">
-    <SectionTitle title="Group chat"><span className="spread-icon"><MessageCircle size={18} /></span></SectionTitle>
+  function closeAction() {
+    setAction(undefined)
+    window.requestAnimationFrame(() => menuTrigger.current?.focus())
+  }
+
+  function openAction(next: ChatAction) {
+    if (menu.current) menu.current.open = false
+    setAction(next)
+  }
+
+  return <section className="chat-panel" aria-label="Group chat">
+    <div className="chat-transcript" role="log" aria-label="Group messages" ref={list} onScroll={event => {
+      const element = event.currentTarget
+      follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 72
+    }}>
     <div className="chat-navigation">
       {messages?.length === pageSize && <button className="text-link" onClick={() => {
         follow.current = true
@@ -94,24 +130,42 @@ export function GroupChat({ groupId, userId }: { groupId: string; userId: string
     </div>
     {loadError ? <Notice error>{loadError}</Notice> : !messages ? <Notice>Loading messages…</Notice> :
       messages.length === 0 ? <Empty>{before ? 'No earlier messages.' : 'No messages yet. Say hello or share a check-in from your profile.'}</Empty> :
-        <div className="chat-messages" ref={list} role="log" aria-label="Group messages" onScroll={event => {
-          const element = event.currentTarget
-          follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 72
-        }}>
+        <div className="chat-messages">
           {messages.map(item => <div className={`chat-message ${item.accomplishment ? 'accomplishment-message' : ''} ${item.sender_id === userId ? 'own-message' : ''}`} key={item.id}>
-            <Avatar name={item.author} />
+            <Link className="chat-avatar-link" to={`/profile/${item.sender_id}`} aria-label={`View ${item.author}’s profile`}>
+              <Avatar name={item.author} appearance={item} />
+            </Link>
             <div className="chat-content">
-              <div className="chat-byline"><strong>{item.author}</strong><time dateTime={item.created_at}>{messageTime.format(new Date(item.created_at))}</time></div>
-              {item.accomplishment ? <>
-                <span className="tag complete"><Trophy size={14} /> Accomplishment</span>
-                <PostCard post={item.accomplishment} />
-              </> : <p className="chat-bubble">{item.body}</p>}
+              <div className="chat-byline"><Link to={`/profile/${item.sender_id}`}><strong>{item.author}</strong></Link><time dateTime={item.created_at}>{messageTime.format(new Date(item.created_at))}</time></div>
+              {item.accomplishment ? <SharedCheckin post={item.accomplishment} />
+                : item.activity?.kind === 'poke' ? <PokeNote day={item.activity.day} targetId={item.activity.target_id} name={item.activity.target_name} viewer={userId} />
+                : item.activity?.kind === 'recap' ? <details className="chat-checkin chat-recap">
+                  <summary><span className="chat-checkin-icon"><Trophy size={16} /></span><span><strong>Weekly recap</strong></span>
+                    <ChevronDown className="checkin-chevron" size={15} /></summary>
+                  <RecapSummary recap={item.activity} />
+                </details>
+                  : item.activity?.kind === 'duel' ? <DuelNote duel={item.activity} userId={userId} today={today} onRespond={showLatest} />
+                    : <p className="chat-bubble">{item.body}</p>}
             </div>
           </div>)}
         </div>}
-    <form className="chat-composer" onSubmit={event => { event.preventDefault(); void send() }}>
-      <label className="field">Message
-        <textarea rows={2} maxLength={1000} placeholder="Write a message…" value={body} disabled={sending}
+    </div>
+    <div className="chat-dock">
+      {sendError && <Notice error>{sendError}</Notice>}
+      <form className="chat-composer" onSubmit={event => { event.preventDefault(); void send() }}>
+        {others.length > 0 && <details className="chat-actions" ref={menu} onKeyDown={event => {
+          if (event.key === 'Escape' && menu.current?.open) {
+            menu.current.open = false
+            menuTrigger.current?.focus()
+          }
+        }}>
+          <summary className="icon-button" aria-label="Chat actions" title="Chat actions" ref={menuTrigger}><Plus size={20} /></summary>
+          <div className="chat-action-list">
+            <button type="button" onClick={() => openAction('poke')}><Bell size={16} /> Poke someone</button>
+            <button type="button" onClick={() => openAction('duel')}><Swords size={16} /> Start duel</button>
+          </div>
+        </details>}
+        <textarea rows={1} maxLength={1000} aria-label="Message" placeholder="Write a message…" value={body} disabled={sending}
           onChange={event => setBody(event.target.value)}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -119,9 +173,87 @@ export function GroupChat({ groupId, userId }: { groupId: string; userId: string
               void send()
             }
           }} />
-      </label>
-      <button className="button primary" disabled={sending || !body.trim()}><Send size={17} />{sending ? 'Sending…' : 'Send'}</button>
-    </form>
-    {sendError && <Notice error>{sendError}</Notice>}
+        <button className="button primary chat-send" aria-label="Send" title="Send" disabled={sending || !body.trim()}><Send size={17} /></button>
+      </form>
+    </div>
+    {action && <ChatActionDialog action={action} groupId={groupId} today={today} members={others} onClose={closeAction}
+      onSent={() => { closeAction(); showLatest() }} />}
   </section>
+}
+
+function SharedCheckin({ post }: { post: Post }) {
+  return <details className="chat-checkin">
+    <summary><span className="chat-checkin-icon"><Trophy size={16} /></span>
+      <span><strong>Accomplishment</strong><small>{formatDay(post.day, { month: 'short', day: 'numeric', year: 'numeric' })}</small></span>
+      <strong>{durationLabel(postTotal(post))}</strong><ChevronDown className="checkin-chevron" size={15} />
+    </summary>
+    <CheckinDevices entries={post.entries} />
+  </details>
+}
+
+function ChatActionDialog({ action, groupId, today, members, onClose, onSent }: {
+  action: ChatAction; groupId: string; today: string; members: Member[]; onClose: () => void; onSent: () => void
+}) {
+  const [recipient, setRecipient] = useState('')
+  const [day, setDay] = useState(today)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const duel = action === 'duel'
+  return <ActionDialog title={duel ? 'Start duel' : 'Poke someone'} busy={busy} onClose={onClose}>
+    <form className="dialog-form" onSubmit={async event => {
+      event.preventDefault()
+      setBusy(true)
+      setError('')
+      try {
+        if (duel) await api.inviteDuel(groupId,recipient,day)
+        else if (!(await api.poke(groupId,recipient))) {
+          setError('You already poked this member today.')
+          return
+        }
+        onSent()
+      } catch (error) { setError(message(error)) }
+      finally { setBusy(false) }
+    }}>
+      <label className="field">{duel ? 'Duel opponent' : 'Ask for a check-in'}
+        <select required value={recipient} onChange={event => setRecipient(event.target.value)}>
+          <option value="">Choose a member</option>{members.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
+        </select></label>
+      {duel && <>
+        <label className="field">Duel date<input type="date" required min={today} max={shiftDay(today,365)} value={day}
+          onChange={event => setDay(event.target.value)} /></label>
+        <p className="helper">The duel is complete once both people check in for that date.</p>
+      </>}
+      {error && <Notice error>{error}</Notice>}
+      <button className="button primary" disabled={!recipient || busy}>{busy ? 'Sending…' : duel ? 'Send duel' : 'Send poke'}</button>
+    </form>
+  </ActionDialog>
+}
+
+function DuelNote({ duel, userId, today, onRespond }: { duel: Duel; userId: string; today: string; onRespond: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const label = { pending: 'Invitation', accepted: 'Accepted', completed: 'Duel completed', declined: 'Declined', expired: 'Expired' }
+  const canLog = (duel.creator_id === userId && !duel.creator_done) || (duel.participant_id === userId && !duel.participant_done)
+  async function respond(accept: boolean) {
+    setBusy(true)
+    setError('')
+    try {
+      await api.respondDuel(duel.id,accept)
+      onRespond()
+    } catch (error) { setError(message(error)) }
+    finally { setBusy(false) }
+  }
+  return <div className="challenge-entry chat-duel">
+    <div className="challenge-entry-heading"><strong><Swords size={16} /> Duel</strong>
+      <span className={`tag ${duel.status === 'completed' ? 'complete' : 'quiet'}`}>{label[duel.status]}</span></div>
+    <p>{duel.creator} and {duel.participant} · {formatDay(duel.start_day)}
+      {duel.end_day !== duel.start_day && ` – ${formatDay(duel.end_day)}`}</p>
+    {duel.status === 'accepted' && <p className="muted">{Number(duel.creator_done) + Number(duel.participant_done)}/2 checked in
+      {canLog && duel.start_day <= today && <> · <Link className="text-link" to={`/check-in?day=${duel.start_day}`}>Open duel check-in</Link></>}</p>}
+    {duel.status === 'pending' && duel.participant_id === userId && <div className="action-row">
+      <button className="button primary" disabled={busy} onClick={() => void respond(true)}>Accept duel</button>
+      <button className="button secondary" disabled={busy} onClick={() => void respond(false)}>Decline duel</button>
+    </div>}
+    {error && <Notice error>{error}</Notice>}
+  </div>
 }

@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowDownRight, ArrowRight, CalendarDays, Check, ChevronLeft, ChevronRight, Flame, Image, Laptop, Plus, Smartphone, Tablet, X } from 'lucide-react'
+import { ArrowDownRight, ArrowRight, CalendarDays, Check, ChevronLeft, ChevronRight, Flame, Image, Laptop, Leaf, Moon, Plus, Smartphone, Sparkles, Tablet, X } from 'lucide-react'
 import { api, message } from './api'
 import { periodStats } from './metrics'
 import { durationLabel, formatDay, postTotal, shiftDay, slotLabels } from './model'
-import type { Post, Slot } from './model'
+import type { Appearance, Post, Slot } from './model'
 
 export const DeviceIcon = ({ slot, size = 21 }: { slot: Slot; size?: number }) => {
   const Icon = { phone: Smartphone, tab: Tablet, laptop: Laptop }[slot]
@@ -37,9 +37,44 @@ export function SectionTitle({ title, children }: { title: string; children?: Re
   return <div className="section-title"><h2>{title}</h2>{children}</div>
 }
 
-export function Avatar({ name, size = 'normal' }: { name: string; size?: 'normal' | 'large' }) {
+export function ActionDialog({ title, onClose, busy = false, children }: {
+  title: string; onClose: () => void; busy?: boolean; children: ReactNode
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  useEffect(() => { dialog.current?.showModal() }, [])
+  return <dialog className="action-dialog" ref={dialog} aria-labelledby={titleId} onClose={onClose}
+    onCancel={event => { if (busy) event.preventDefault() }}>
+    <header><h2 id={titleId}>{title}</h2><button type="button" className="icon-button" disabled={busy}
+      aria-label="Close dialog" onClick={() => dialog.current?.close()}><X size={18} /></button></header>
+    {children}
+  </dialog>
+}
+
+export function Avatar({ name, size = 'normal', appearance }: { name: string; size?: 'normal' | 'large'; appearance?: Appearance }) {
   const initials = name.trim().split(/\s+/).slice(0, 2).map(word => word[0]?.toUpperCase()).join('')
-  return <span className={`avatar ${size}`} aria-hidden="true">{initials}</span>
+  const path = appearance?.avatar_path
+  const [loaded, setLoaded] = useState<{ path: string; url: string }>()
+  useEffect(() => {
+    if (!path) return
+    let active = true
+    let url: string | undefined
+    api.downloadAvatar(path).then(blob => {
+      if (!active) return
+      url = URL.createObjectURL(blob)
+      setLoaded({ path, url })
+    }).catch(() => { if (active) setLoaded(undefined) })
+    return () => {
+      active = false
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [path])
+  const icons = { leaf: Leaf, moon: Moon, spark: Sparkles, flame: Flame }
+  const style = appearance?.avatar_style ?? 'initials'
+  const Icon = style === 'initials' ? undefined : icons[style]
+  return <span className={`avatar ${size} avatar-${style}`} aria-hidden="true">
+    {path && loaded?.path === path ? <img src={loaded.url} alt="" /> : Icon ? <Icon size={size === 'large' ? 22 : 17} /> : initials}
+  </span>
 }
 
 export function DayControl({ value, max, change }: { value: string; max: string; change: (next: string) => void }) {
@@ -127,17 +162,21 @@ export function PostCard({ post, own = false }: { post: Post; own?: boolean }) {
       <div className="person"><Avatar name={post.author} /><div><strong>{post.author}</strong><small>{formatDay(post.day, { month: 'short', day: 'numeric', year: 'numeric' })}</small></div></div>
       <div className="post-total"><strong>{durationLabel(postTotal(post))}</strong><small>Summed device time</small></div>
     </header>
-    <ul className="device-list">{post.entries.map(entry => <li key={entry.slot}>
+    <CheckinDevices entries={post.entries} />
+    {own && <footer className="post-footer">
+      <span className="tag quiet">{post.qualifies ? <><Flame size={14} /> Streak counted</> : <><Check size={14} /> Saved in history</>}</span>
+      <Link className="text-link" to={`/check-in?day=${post.day}`}>View check-in <ArrowRight size={15} /></Link>
+    </footer>}
+  </article>
+}
+
+export function CheckinDevices({ entries }: { entries: Post['entries'] }) {
+  return <ul className="device-list">{entries.map(entry => <li key={entry.slot}>
       <span className="device-symbol"><DeviceIcon slot={entry.slot} size={17} /></span>
       <div className="device-description"><strong>{entry.device_name}</strong><small>{slotLabels[entry.slot]}</small></div>
       <strong>{durationLabel(entry.minutes)}</strong>
       <Screenshot key={entry.object_key} path={entry.object_key} label={`${entry.device_name} screen time`} />
-    </li>)}</ul>
-    {own && <footer className="post-footer">
-      <span className="tag quiet">{post.qualifies ? <><Flame size={14} /> Streak counted</> : <><Check size={14} /> Saved in history</>}</span>
-      <Link className="text-link" to={`/check-in?day=${post.day}`}>Edit check-in <ArrowRight size={15} /></Link>
-    </footer>}
-  </article>
+  </li>)}</ul>
 }
 
 export function CheckinButton({ day, children = 'Check in' }: { day: string; children?: ReactNode }) {

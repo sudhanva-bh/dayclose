@@ -1,32 +1,32 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
+import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import type { Session } from '@supabase/supabase-js'
-import { ArrowRight, CalendarDays, Clock3, House, LockKeyhole, Moon, ScanLine, Settings as SettingsIcon, Sun, UserRound, Users } from 'lucide-react'
+import { ArrowRight, CalendarDays, Clock3, House, LockKeyhole, ScanLine, Settings as SettingsIcon, Target, UserRound, Users } from 'lucide-react'
 import { api, client, localAuth, message, supabase } from './api'
 import { Checkin } from './checkin'
+import { ChallengesPage } from './challenges'
 import { localClock, shiftDay } from './model'
 import type { Workspace } from './model'
 import { Groups, Join, Profile, Settings, Today, validDay } from './pages'
+import { PublicProfile } from './profile-social'
 import { Avatar, Notice } from './ui'
 import './style.css'
-import './theme.css'
-
-type Theme = 'dark' | 'light'
-type ThemeControl = { theme: Theme; toggleTheme: () => void }
-
-function ThemeToggle({ theme, toggleTheme }: ThemeControl) {
-  const next = theme === 'dark' ? 'light' : 'dark'
-  return <button type="button" className="icon-button theme-toggle" aria-label={`Switch to ${next} theme`} title={`Switch to ${next} theme`} onClick={toggleTheme}>
-    {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
-  </button>
-}
+import './dashboard.css'
+import './social.css'
 
 function Brand() {
   return <Link to="/" className="brand"><span className="brand-icon"><Clock3 size={23} strokeWidth={2.15} /></span><span>dayclose<span>.</span></span></Link>
 }
 
-function Login(themeControl: ThemeControl) {
+function ProfileRoute({ userId }: { userId: string }) {
+  const { profileId } = useParams()
+  return profileId === userId ? <Navigate to="/profile" replace />
+    : profileId && /^[0-9a-f-]{36}$/i.test(profileId) ? <PublicProfile key={profileId} profileId={profileId} />
+      : <Notice error>Profile not found.</Notice>
+}
+
+function Login() {
   const location = useLocation()
   const invite = new URLSearchParams(location.search).get('invite')
   const [email, setEmail] = useState('')
@@ -50,7 +50,7 @@ function Login(themeControl: ThemeControl) {
   }
 
   return <main className="login-screen">
-    <header className="login-top"><Brand /><ThemeToggle {...themeControl} /></header>
+    <header><Brand /></header>
     <div className="login-layout">
       <section className="login-intro">
         <p className="eyebrow">A DAILY SCREEN-TIME CHECK-IN</p>
@@ -97,11 +97,12 @@ const navigation = [
   { href: '/', label: 'Today', icon: House },
   { href: '/check-in', label: 'Check in', icon: CalendarDays },
   { href: '/groups', label: 'Groups', icon: Users },
+  { href: '/challenges', label: 'Challenges', icon: Target },
   { href: '/profile', label: 'Profile', icon: UserRound },
   { href: '/settings', label: 'Settings', icon: SettingsIcon },
 ]
 
-function SignedIn({ session, ...themeControl }: { session: Session } & ThemeControl) {
+function SignedIn({ session }: { session: Session }) {
   const [workspace, setWorkspace] = useState<Workspace>()
   const [error, setError] = useState('')
   const [now, setNow] = useState(() => new Date())
@@ -127,13 +128,13 @@ function SignedIn({ session, ...themeControl }: { session: Session } & ThemeCont
         <NavLink key={href} to={href} end={href === '/'}><Icon size={20} /><span>{label}</span></NavLink>
       )}</nav>}
       <div className="sidebar-bottom">
-        <div className="sidebar-tools"><div className="sidebar-private"><LockKeyhole size={16} /> Private groups</div><ThemeToggle {...themeControl} /></div>
-        <Link className="profile-link" to={profile ? '/profile' : location.pathname}><Avatar name={name} />
+        <div className="sidebar-private"><LockKeyhole size={16} /> Private groups</div>
+        <Link className="profile-link" to={profile ? '/profile' : location.pathname}><Avatar name={name} appearance={profile ?? undefined} />
           <span><strong>{name}</strong><small>Your account</small></span>
         </Link>
       </div>
     </aside>
-    <main className="main-content" id="main">
+    <main className={`main-content ${location.pathname === '/groups' ? 'inbox-main' : ''}`} id="main">
       {error ? <><Notice error>{error}</Notice><button className="button secondary" onClick={() => {
         setError('')
         void refresh().catch(error => setError(message(error)))
@@ -145,7 +146,9 @@ function SignedIn({ session, ...themeControl }: { session: Session } & ThemeCont
               ? <Checkin key={day} day={day} today={today} workspace={workspace} refresh={refresh} />
               : <Navigate to={`/check-in?day=${checkinDay}`} replace />} />
             <Route path="/groups" element={<Groups workspace={workspace} today={today} userId={session.user.id} refresh={refresh} />} />
-            <Route path="/profile" element={<Profile workspace={workspace} today={today} hour={hour} refresh={refresh} />} />
+            <Route path="/challenges" element={<ChallengesPage today={today} />} />
+            <Route path="/profile" element={<Profile workspace={workspace} today={today} hour={hour} refresh={refresh} userId={session.user.id} />} />
+            <Route path="/profile/:profileId" element={<ProfileRoute userId={session.user.id} />} />
             <Route path="/history" element={<Navigate to="/profile" replace state={location.state} />} />
             <Route path="/settings" element={<Settings workspace={workspace} refresh={refresh} />} />
             <Route path="/join" element={<Join refresh={refresh} />} />
@@ -157,21 +160,13 @@ function SignedIn({ session, ...themeControl }: { session: Session } & ThemeCont
 
 function App() {
   const [session, setSession] = useState<Session | null | undefined>(supabase ? undefined : null)
-  const [theme, setTheme] = useState<Theme>(() => localStorage.getItem('dayclose-theme') === 'light' ? 'light' : 'dark')
-  const toggleTheme = () => setTheme(current => current === 'dark' ? 'light' : 'dark')
-  useLayoutEffect(() => {
-    document.documentElement.dataset.theme = theme
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#10101a' : '#f7f5ef')
-    localStorage.setItem('dayclose-theme', theme)
-  }, [theme])
   useEffect(() => {
     if (!supabase) return
     const { data } = supabase.auth.onAuthStateChange((_event, session) => setSession(session))
     return () => data.subscription.unsubscribe()
   }, [])
   if (session === undefined) return <main className="login-screen"><Brand /><Notice>Connecting to Dayclose…</Notice></main>
-  return session ? <SignedIn key={session.user.id} session={session} theme={theme} toggleTheme={toggleTheme} />
-    : <Login theme={theme} toggleTheme={toggleTheme} />
+  return session ? <SignedIn key={session.user.id} session={session} /> : <Login />
 }
 
 createRoot(document.getElementById('root')!).render(<BrowserRouter><App /></BrowserRouter>)

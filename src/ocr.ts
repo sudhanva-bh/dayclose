@@ -13,7 +13,7 @@ export function linesFromBlocks(blocks: Block[] | null, width: number, height: n
   }))))
 }
 
-export async function prepareScreenshot(file: File) {
+export async function prepareScreenshot(file: File, maxEdge = 2000) {
   if (!/^(image\/png|image\/jpeg)$/.test(file.type) || file.size > 20 * 1024 * 1024) {
     throw new Error('Choose a PNG or JPEG screenshot up to 20 MB.')
   }
@@ -22,7 +22,7 @@ export async function prepareScreenshot(file: File) {
     const image = new Image()
     image.src = url
     await image.decode()
-    const scale = Math.min(1, 2000 / Math.max(image.width, image.height))
+    const scale = Math.min(1, maxEdge / Math.max(image.width, image.height))
     const canvas = document.createElement('canvas')
     canvas.width = Math.max(1, Math.round(image.width * scale))
     canvas.height = Math.max(1, Math.round(image.height * scale))

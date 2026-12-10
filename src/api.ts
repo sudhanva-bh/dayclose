@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import type { ChatMessage, Devices, Draft, EntryInput, Feed, Workspace } from './model'
+import type { AvatarStyle, BadgeRule, Challenge, ChallengeInput, Goal, GoalKind, GroupChallenge, GroupChallengeMode, VisibleProfile, WeeklyRecap } from './model'
 
 const url = import.meta.env.VITE_SUPABASE_URL
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
@@ -33,10 +34,48 @@ export const api = {
   removeMember: (group: string, user: string) =>
     rpc<void>('remove_member', { target_group: group, target_user: user }),
   groupFeed: (group: string, day: string) => rpc<Feed>('group_feed', { target_group: group, report_day: day }),
+  groupInbox: () => rpc<{ group_id: string; preview: string | null; sent_at: string | null }[]>('group_inbox'),
   groupChat: (group: string, before?: number) =>
     rpc<ChatMessage[]>('get_group_chat', { target_group: group, before_message: before ?? null }),
   sendMessage: (group: string, body: string, clientId: string) =>
     rpc<void>('send_group_message', { target_group: group, message_body: body, client_message_id: clientId }),
+  poke: (group: string, recipient: string) => rpc<boolean>('poke_member', { target_group: group, recipient }),
+  personalChallenges: () => rpc<Challenge[]>('personal_challenges'),
+  createPersonalChallenge: (challenge: ChallengeInput) => rpc<string>('create_personal_challenge', {
+    challenge_title: challenge.title, instructions: challenge.description, start_date: challenge.start, end_date: challenge.end, cap_minutes: challenge.cap,
+  }),
+  groupChallenges: (group: string) => rpc<GroupChallenge[]>('group_challenges', { target_group: group }),
+  createGroupChallenge: (group: string, mode: GroupChallengeMode, challenge: ChallengeInput) => rpc<string>('create_group_challenge', {
+    target_group: group, challenge_mode: mode, challenge_title: challenge.title, instructions: challenge.description,
+    start_date: challenge.start, end_date: challenge.end, cap_minutes: challenge.cap,
+  }),
+  inviteDuel: (group: string, member: string, day: string) => rpc<string>('invite_duel', { target_group: group, recipient: member, duel_day: day }),
+  respondDuel: (id: string, accept: boolean) => rpc<void>('respond_to_duel', { duel_id: id, accept }),
+  goals: () => rpc<Goal[]>('personal_goals'),
+  createGoal: (title: string, kind: GoalKind, target: number, day: string) =>
+    rpc<void>('create_goal', { goal_title: title, goal_kind: kind, goal_target: target, goal_day: day }),
+  groupBadges: (group: string) => rpc<BadgeRule[]>('group_badges', { target_group: group }),
+  createGroupBadge: (group: string, title: string, days: number) =>
+    rpc<void>('create_group_badge', { target_group: group, badge_title: title, days_required: days }),
+  viewProfile: (id: string) => rpc<VisibleProfile | null>('view_profile', { target_user: id }),
+  updateProfile: (visible: boolean, style: AvatarStyle, path: string | null) =>
+    rpc<string | null>('update_profile', { visible, avatar: style, image_path: path }),
+  recap: (week: string) => rpc<WeeklyRecap>('weekly_recap', { week_start: week }),
+  shareRecap: (group: string, week: string) =>
+    rpc<boolean>('share_weekly_recap', { target_group: group, week_start: week }),
+  async uploadAvatar(path: string, image: Blob) {
+    const { error } = await client().storage.from('profile-avatars').upload(path, image, { contentType: 'image/jpeg' })
+    if (error) throw error
+  },
+  async downloadAvatar(path: string) {
+    const { data, error } = await client().storage.from('profile-avatars').download(path)
+    if (error) throw error
+    return data
+  },
+  async removeAvatar(path: string) {
+    const { error } = await client().storage.from('profile-avatars').remove([path])
+    if (error) console.warn('Avatar cleanup failed', error.message)
+  },
   openCheckin: (day: string) => rpc<Draft>('open_checkin', { report_day: day }),
   saveCheckin: (draft: Draft, entries: EntryInput[]) => rpc<string[]>('save_checkin', {
     target_id: draft.id, expected_revision: draft.revision, items: entries,

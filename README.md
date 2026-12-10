@@ -22,17 +22,27 @@ Open [the local app](http://localhost:5173). Click **Create a local test account
 
 ## Deploy to Netlify and Supabase
 
-1. Create a Supabase project and apply the [initial migration](supabase/migrations/20261210000100_dayclose.sql) and [profile and chat migration](supabase/migrations/20261210000200_profile_and_group_chat.sql) in order using the SQL editor or Supabase CLI. Apply any migrations the project hasn't run yet.
+1. Create a Supabase project and apply the SQL files under [supabase/migrations](supabase/migrations) in timestamp order using the SQL editor or Supabase CLI. Apply any migrations the project hasn't run yet.
 2. In Supabase Auth, enable Google and configure your OAuth client. Add the callback URL shown by Supabase to the Google OAuth client. Set Supabase’s Site URL to the Netlify URL and allow redirects to the root and `/join` on that exact origin. The join route keeps the invite query parameter through sign-in.
 3. Import this repository in Netlify and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` to the hosted project’s values. Use the browser publishable key. The existing Netlify configuration builds `dist`, preserves direct links, and serves the OCR assets with the app.
 
 ## Check-ins and storage
 
 - Phone is the primary device slot. Tab and Laptop are optional. Report one device per screenshot. If the iPhone Screen Time screen shows “All Devices,” switch to the individual device first.
+- Review OCR totals in the draft. Saving locks the date and recorded totals. Deleting removes the post and screenshots, and the date stays locked.
 - From **Profile**, use **Share as accomplishment** to send the device breakdown, summed time, and screenshots into the groups you choose. Use **Manage sharing** to update the audience or remove the accomplishment from those chats.
 - Image recognition runs in a browser worker. It looks for the daily total in supported English iPhone and Android layouts. Confirm the suggestion or enter minutes manually. Supabase stores a resized, re-encoded image in the private `checkin-screenshots` bucket.
 - Streak credit uses the storage timestamp and the draft’s saved timezone. An upload at 12:59 a.m. qualifies for the previous day after publishing. An upload at 1:00 a.m. goes into history without adding streak credit.
 - Use **Discard draft** to clear unfinished screenshot uploads and **Delete check-in** to remove published screenshots. Monitor file storage and egress in the Supabase project’s usage dashboard.
+
+## Group activity
+
+- Use a poke to request a member’s daily screenshot in chat. Each sender can poke the same member once per group and reporting day.
+- Open the sidebar **Challenges** page to pick a preset or build a private challenge. Save a check-in strictly below your daily cap for every date in its range.
+- Start and accept duels in group chat. A duel finishes when both people save the required check-in. The chat shows completion without a winner, ranking, or award.
+- Create a group challenge from that group’s **Challenges** tab. Choose a combined daily cap or one cap each member must meet. The roster is set at creation, and only check-ins shared with that group count. For each challenge, the cutoff is 1:00 a.m. after its last date in the creator’s timezone.
+- Group owners can name badges for consecutive on-time check-ins shared with the group. Personal goals and earned badges appear on the profile, along with completed weekly recaps that can be shared in chat.
+- Profiles are private by default. A visible profile exposes usage totals and achievements to signed-in members. Group access still controls screenshots, chats, and group badge details.
 
 ## Tests
 

@@ -5,7 +5,7 @@ import { api, message } from './api'
 import { dateHintMatches, detectedReportDay, durationLabel, formatDay, slotLabels, slots } from './model'
 import type { Draft, EntryInput, Slot, Workspace } from './model'
 import { prepareScreenshot, recognizeLocal } from './ocr'
-import { DayControl, DeviceIcon, Notice, PageHeading, Screenshot, SectionTitle } from './ui'
+import { DayControl, DeviceIcon, Notice, PageHeading, PostCard, Screenshot, SectionTitle } from './ui'
 
 type DeviceDraft = {
   path?: string
@@ -54,14 +54,45 @@ export function Checkin({ day, today, workspace, refresh }: {
 
   return <>
     <Link className="text-link back-link" to="/"><ArrowLeft size={16} /> Back to Today</Link>
-    <PageHeading title={draft?.published_at ? 'Edit check-in' : 'Daily check-in'}
+    <PageHeading title={draft?.published_at ? 'Saved check-in' : 'Daily check-in'}
       action={<DayControl value={day} max={today} change={value => navigate(`/check-in?day=${value}`)} />}>
-      Upload each device’s daily screenshot and review the times before saving.
+      {draft?.published_at ? 'This check-in is locked.' : 'Upload each device’s daily screenshot and review the times before saving.'}
     </PageHeading>
     {error ? <Notice error>{error}</Notice> : draft
-      ? <Editor draft={draft} today={today} workspace={workspace} refresh={refresh} />
+      ? draft.published_at ? <LockedCheckin draft={draft} refresh={refresh} />
+        : <Editor draft={draft} today={today} workspace={workspace} refresh={refresh} />
       : <Notice>Opening your check-in…</Notice>}
   </>
+}
+
+function LockedCheckin({ draft, refresh }: { draft: Draft; refresh: () => Promise<void> }) {
+  const navigate = useNavigate()
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  return <div className="posts">
+    <PostCard post={draft} />
+    <div className="panel publish-panel">
+      <Link className="text-link" to="/profile">Manage sharing on your profile <ArrowRight size={16} /></Link>
+      <div className="delete-zone">{confirm ? <>
+        <p>Delete this check-in and its screenshots? The date will stay locked, and accepted challenges keep the recorded total.</p>
+        <button className="button danger" disabled={busy} onClick={async () => {
+          setBusy(true)
+          try {
+            const paths = await api.deleteCheckin(draft.id)
+            await Promise.all([api.removeFiles(paths), refresh()])
+            navigate('/profile', { state: { status: 'Check-in deleted.' } })
+          } catch (error) {
+            setError(message(error))
+          } finally {
+            setBusy(false)
+          }
+        }}>Delete check-in</button>
+        <button className="text-link" disabled={busy} onClick={() => setConfirm(false)}>Cancel</button>
+      </> : <button className="text-link danger-text" onClick={() => setConfirm(true)}><Trash2 size={15} /> Delete check-in</button>}</div>
+      {error && <Notice error>{error}</Notice>}
+    </div>
+  </div>
 }
 
 function Editor({ draft, today, workspace, refresh }: {
@@ -168,6 +199,7 @@ function Editor({ draft, today, workspace, refresh }: {
       if (target.uploads[slot] || target.entries.some(entry => entry.slot === slot)) {
         throw new Error(`A ${slotLabels[slot].toLowerCase()} screenshot already exists on ${formatDay(day)}. Open that date to review it.`)
       }
+      if (target.published_at) throw new Error(`The check-in on ${formatDay(day)} is already locked.`)
       const blob = await api.download(path)
       const nextPath = `${target.owner_id}/${target.id}/${slot}/${crypto.randomUUID()}.jpg`
       await api.upload(nextPath, blob)
@@ -257,23 +289,21 @@ function Editor({ draft, today, workspace, refresh }: {
       <p className="muted">{formatDay(draft.day, { weekday: 'long', month: 'long', day: 'numeric' })}</p>
       <strong className="publish-total">{attached.length ? durationLabel(total) : '—'}</strong>
       <small className="muted">Summed device time</small>
-      <p className="helper"><LockKeyhole size={15} /> {draft.group_ids.length
-        ? 'Changes will also appear in groups where you shared this check-in.'
-        : 'This check-in stays on your profile until you share it.'}</p>
+      <p className="helper"><LockKeyhole size={15} /> Review the totals before saving. A saved check-in cannot be edited.</p>
       <button className="button primary full" disabled={!ready || uploading || busy || moving} onClick={() => void save()}>
-        {busy ? 'Saving…' : draft.published_at ? 'Save changes' : 'Save to profile'} <ArrowRight size={17} />
+        {busy ? 'Saving…' : 'Save to profile'} <ArrowRight size={17} />
       </button>
       {error && <Notice error>{error}</Notice>}
       <p className="helper"><Clock3 size={15} /> For your streak, upload a screenshot before 1:00 a.m. the next day.</p>
-      {(draft.published_at || attached.length > 0) && <div className="delete-zone">
+      {attached.length > 0 && <div className="delete-zone">
         {confirmDelete ? <>
-          <p>{draft.published_at ? 'Delete this check-in from history and all groups?' : 'Discard this draft and its screenshots?'}</p>
+          <p>Discard this draft and its screenshots?</p>
           <button className="button danger" disabled={busy || uploading || moving} onClick={() => void remove()}>
-            {draft.published_at ? 'Delete check-in' : 'Discard draft'}
+            Discard draft
           </button>
           <button className="text-link" onClick={() => setConfirmDelete(false)}>Cancel</button>
         </> : <button className="text-link danger-text" onClick={() => setConfirmDelete(true)}><Trash2 size={15} />
-          {draft.published_at ? 'Delete check-in' : 'Discard draft'}
+          Discard draft
         </button>}
       </div>}
     </aside>

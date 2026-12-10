@@ -1,0 +1,93 @@
+.dashboard-stack { display: grid; gap: 16px; min-width: 0; }
+.insight-grid { margin-top: 16px; }
+.heatmap-panel, .progress-panel, .device-chart-panel, .challenge-panel { padding: 22px; min-width: 0; }
+.challenge-panel p { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; font-size: .86rem; color: var(--muted); }
+.challenge-panel p strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.challenge-panel progress, .level-progress {
+  display: block; width: 100%; height: 8px; border: 0; border-radius: 99px; overflow: hidden;
+  appearance: none; background: var(--line); color: var(--green);
+}
+.challenge-panel progress { margin-top: 11px; }
+progress::-webkit-progress-bar { background: var(--line); border-radius: 99px; }
+progress::-webkit-progress-value { background: var(--green); border-radius: 99px; transition: width .42s ease-out; }
+progress::-moz-progress-bar { background: var(--green); border-radius: 99px; }
+.level-heading, .device-chart-total { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.level-heading { justify-content: space-between; }
+.level-heading strong, .device-chart-total strong { font-size: 1.7rem; letter-spacing: -.045em; }
+.level-heading span, .device-chart-total span { font-size: .8rem; color: var(--muted); }
+.level-progress { margin: 10px 0; }
+.milestone-list, .device-chart-legend, .heatmap-legend { padding: 0; list-style: none; }
+.milestone-list { margin-top: 18px; display: grid; gap: 6px; }
+.milestone-list li { display: flex; gap: 8px; align-items: center; padding: 6px; border: 1px solid var(--line); border-radius: 9px; font-size: .79rem; color: var(--muted); }
+.milestone-list li > strong { flex: 1; }
+.milestone-list li > svg, .milestone-list li > small { margin-right: 4px; }
+.milestone-list li.unlocked { color: var(--ink); background: var(--mint); }
+.milestone-icon { width: 29px; height: 29px; border-radius: 7px; display: grid; place-items: center; background: var(--mint); }
+.unlocked .milestone-icon { color: var(--green); }
+.heatmap-toolbar, .heatmap-month { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.heatmap-toolbar { justify-content: space-between; margin: 0 0 12px; }
+.heatmap-month .icon-button { width: 29px; height: 29px; }
+.heatmap-month strong { font-size: .9rem; }
+.segmented { display: inline-flex; align-items: center; gap: 2px; background: var(--mint); border-radius: 8px; padding: 3px; }
+.segmented button { border: 0; background: transparent; color: var(--muted); padding: 5px 8px; border-radius: 6px; font-size: .73rem; font-weight: 650; white-space: nowrap; }
+.segmented button[aria-pressed=true] { color: var(--ink); background: var(--paper); box-shadow: 0 1px 3px #161b151a; }
+.heatmap-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
+.heatmap-weekday { text-align: center; color: var(--muted); padding-bottom: 2px; font-size: .71rem; }
+.heatmap-day { min-height: clamp(28px, 3.5vw, 44px); border-radius: 7px; display: grid; place-items: center; font-size: .8rem; font-variant-numeric: tabular-nums; font-weight: 650; }
+.heatmap-future { color: var(--muted); opacity: .55; border: 1px dashed var(--line); }
+.heatmap-today { box-shadow: inset 0 0 0 2px currentColor; }
+.shade-empty { background: var(--mint); color: var(--muted); }
+.shade-saved { background: #fac980; color: #4c3013; }
+.shade-on-time { background: #9fcd8c; color: #183a21; }
+.shade-low { background: #edf3e5; color: #365137; }
+.shade-moderate { background: #d3e4c5; color: #2c472e; }
+.shade-high { background: #a5c490; color: #243a26; }
+.shade-highest { background: #416343; color: #fff; }
+.heatmap-footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 14px; color: var(--muted); font-size: .74rem; }
+.heatmap-footer strong { color: var(--ink); }
+.heatmap-legend { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.heatmap-legend li { display: flex; align-items: center; gap: 4px; }
+.heatmap-legend li span { width: 10px; height: 10px; border-radius: 3px; }
+.week-summary { flex-wrap: wrap; }
+.trend-change { margin-left: auto; }
+.week-bars.month-bars { grid-template-columns: repeat(30, minmax(0, 1fr)); gap: 3px; }
+.month-bars .bar-track { border-radius: 4px; }
+.month-bars .bar-fill { border-radius: 4px 4px 0 0; }
+.week-bars .bar-column { display: block; }
+.month-axis-label { white-space: nowrap; }
+.chart-caption { margin-top: 8px; color: var(--muted); font-size: .72rem; }
+.device-chart-bar { display: flex; border-radius: 6px; overflow: hidden; height: 13px; margin: 12px 0; }
+.device-color-phone { background: #517653; }
+.device-color-tab { background: #73959a; }
+.device-color-laptop { background: #c2944d; }
+.device-chart-dot { width: 9px; height: 9px; border-radius: 3px; }
+.device-chart-legend { display: grid; gap: 7px; margin-top: 10px; font-size: .79rem; }
+.device-chart-legend li { display: grid; grid-template-columns: auto auto minmax(0,1fr) auto; align-items: center; gap: 7px; }
+.date-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 13px; margin-top: 3px; }
+
+.dashboard-enter, .page-heading { animation: settle-in .4s cubic-bezier(.2,.75,.35,1) both; }
+.dashboard-enter:nth-of-type(3) { animation-delay: .055s; }
+.dashboard-enter:nth-of-type(4) { animation-delay: .095s; }
+.hero-art > svg { animation: orbit-bob 6s ease-in-out infinite; }
+.bar-fill { transform-origin: bottom; animation: grow-bar .36s ease-out both; }
+.button, .icon-button, .heatmap-day, .bar-column, .segmented button, .sidebar nav a {
+  transition: background-color .16s ease, color .16s ease, transform .16s ease, box-shadow .16s ease;
+}
+.button:not(:disabled):hover, .heatmap-day[href]:hover { transform: translateY(-2px); }
+.button:not(:disabled):active, .heatmap-day[href]:active { transform: translateY(0) scale(.98); }
+.bar-column:hover .bar-track { box-shadow: inset 0 0 0 1px currentColor; }
+@keyframes settle-in { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes orbit-bob { 50% { transform: translateY(-6px) rotate(5deg); } }
+@keyframes grow-bar { from { transform: scaleY(.08); } to { transform: scaleY(1); } }
+
+@media (max-width: 585px) {
+  .dashboard-stack { gap: 12px; }
+  .heatmap-panel, .progress-panel, .device-chart-panel, .challenge-panel { padding: 15px; }
+  .heatmap-grid { gap: 4px; }
+  .heatmap-weekday { font-size: .64rem; }
+  .week-bars.month-bars { gap: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  .button:hover, .heatmap-day[href]:hover { transform: none; }
+}
