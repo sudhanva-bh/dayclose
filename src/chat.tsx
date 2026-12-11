@@ -8,7 +8,7 @@ import { PokeNote, RecapSummary } from './social'
 import { ActionDialog, Avatar, CheckinDevices, Empty, Notice } from './ui'
 
 const pageSize = 50
-const refreshMs = 8_000
+const refreshMs = 4_000
 const messageTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 type ChatAction = 'poke' | 'duel'
 
@@ -20,6 +20,7 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
   const [messages, setMessages] = useState<ChatMessage[]>()
   const [loadError, setLoadError] = useState('')
   const [sendError, setSendError] = useState('')
+  const [newMessages, setNewMessages] = useState(false)
   const [body, setBody] = useState('')
   const [sending, setSending] = useState(false)
   const [version, setVersion] = useState(0)
@@ -29,6 +30,7 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
   const menu = useRef<HTMLDetailsElement>(null)
   const menuTrigger = useRef<HTMLElement>(null)
   const follow = useRef(true)
+  const latestSeen = useRef<number>(null)
   const pending = useRef<{ text: string; id: string }>(null)
 
   useEffect(() => {
@@ -40,6 +42,11 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
       try {
         const result = await api.groupChat(groupId, before)
         if (active) {
+          const latest = result.at(-1)?.id
+          if (before === undefined && latest !== undefined) {
+            if (!follow.current && latestSeen.current !== null && latest > latestSeen.current) setNewMessages(true)
+            latestSeen.current = latest
+          }
           setMessages(result)
           setLoadError('')
         }
@@ -77,6 +84,7 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
 
   function showLatest() {
     follow.current = true
+    setNewMessages(false)
     setCursors([])
     setVersion(value => value + 1)
     onActivity()
@@ -115,6 +123,7 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
     <div className="chat-transcript" role="log" aria-label="Group messages" ref={list} onScroll={event => {
       const element = event.currentTarget
       follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 72
+      if (follow.current) setNewMessages(false)
     }}>
     <div className="chat-navigation">
       {messages?.length === pageSize && <button className="text-link" onClick={() => {
@@ -138,7 +147,11 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
             <div className="chat-content">
               <div className="chat-byline"><Link to={`/profile/${item.sender_id}`}><strong>{item.author}</strong></Link><time dateTime={item.created_at}>{messageTime.format(new Date(item.created_at))}</time></div>
               {item.accomplishment ? <SharedCheckin post={item.accomplishment} />
-                : item.activity?.kind === 'poke' ? <PokeNote day={item.activity.day} targetId={item.activity.target_id} name={item.activity.target_name} viewer={userId} />
+                : item.activity?.kind === 'poke' ? <PokeNote day={item.activity.day} targetId={item.activity.target_id} name={item.activity.target_name} viewer={userId} groupId={groupId} />
+                : item.activity?.kind === 'group_challenge' ? <div className="chat-event"><Trophy size={16} /><div>
+                  <strong>{item.activity.title}</strong>
+                  <Link className="text-link" to={`/groups?id=${groupId}&view=challenges`}>View group challenge</Link>
+                </div></div>
                 : item.activity?.kind === 'recap' ? <details className="chat-checkin chat-recap">
                   <summary><span className="chat-checkin-icon"><Trophy size={16} /></span><span><strong>Weekly recap</strong></span>
                     <ChevronDown className="checkin-chevron" size={15} /></summary>
@@ -151,6 +164,10 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
         </div>}
     </div>
     <div className="chat-dock">
+      {newMessages && !before && <button className="text-link" onClick={() => {
+        if (list.current) list.current.scrollTop = list.current.scrollHeight
+        showLatest()
+      }}>Jump to new messages <ChevronDown size={15} /></button>}
       {sendError && <Notice error>{sendError}</Notice>}
       <form className="chat-composer" onSubmit={event => { event.preventDefault(); void send() }}>
         {others.length > 0 && <details className="chat-actions" ref={menu} onKeyDown={event => {
@@ -194,7 +211,7 @@ function SharedCheckin({ post }: { post: Post }) {
 function ChatActionDialog({ action, groupId, today, members, onClose, onSent }: {
   action: ChatAction; groupId: string; today: string; members: Member[]; onClose: () => void; onSent: () => void
 }) {
-  const [recipient, setRecipient] = useState('')
+  const [recipient, setRecipient] = useState(members.length === 1 ? members[0].id : '')
   const [day, setDay] = useState(today)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')

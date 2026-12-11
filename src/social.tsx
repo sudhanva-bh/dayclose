@@ -79,7 +79,13 @@ export function RecapSummary({ recap }: { recap: WeeklyRecap }) {
   </div>
 }
 
-export function PokeNote({ day, targetId, name, viewer }: { day: string; targetId: string; name: string; viewer: string }) {
-  return <div className="chat-event"><Bell size={16} /><span>Asked <Link className="text-link" to={`/profile/${targetId}`}>{name}</Link> to share screen time for {formatDay(day)}.
-    {targetId === viewer && <> <Link className="text-link" to={`/check-in?day=${day}`}>Open check-in</Link></>}</span></div>
+export function PokeNote({ day, targetId, name, viewer, groupId }: {
+  day: string; targetId: string; name: string; viewer: string; groupId: string
+}) {
+  const forYou = targetId === viewer
+  return <div className="chat-event"><Bell size={16} /><div>
+    <strong>{forYou ? 'Check-in requested from you' : `Check-in requested from ${name}`}</strong>
+    <p className="muted">{formatDay(day)}</p>
+    {forYou && <Link className="text-link" to={`/check-in?day=${day}&group=${groupId}`}>Share check-in</Link>}
+  </div></div>
 }

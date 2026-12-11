@@ -64,6 +64,8 @@
 .dialog-form { display: grid; gap: 10px; }
 .dialog-form > .button { justify-self: start; }
 .chat-event { display: flex; align-items: flex-start; gap: 7px; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); font-size: .84rem; line-height: 1.4; overflow-wrap: anywhere; }
+.chat-event > svg { flex: none; margin-top: 2px; }
+.chat-event > div { display: grid; gap: 3px; }
 .chat-recap .recap-summary { border-top: 1px solid var(--line); padding: 8px; }
 .avatar img { height: 100%; width: 100%; object-fit: cover; border-radius: inherit; }
 .avatar-leaf { background: #dcebd4; color: #355941; }

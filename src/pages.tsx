@@ -12,16 +12,29 @@ import { durationLabel, formatDay, postTotal, slotLabels, slots, streaks } from 
 import type { Devices, Feed, Group, ProfilePost, Workspace } from './model'
 import { ActionDialog, Avatar, CheckinButton, DayControl, DeviceIcon, Empty, Notice, PageHeading, PostCard, SectionTitle, WeekChart } from './ui'
 
-function useFeed(group: string | undefined, day: string, version = 0) {
+function useFeed(group: string | undefined, day: string, version = 0, interval = 0) {
   const [result, setResult] = useState<{ key: string; feed?: Feed; error?: string }>()
   const key = `${group}:${day}:${version}`
   useEffect(() => {
     if (!group) return
     let active = true
-    api.groupFeed(group, day).then(feed => { if (active) setResult({ key, feed }) })
-      .catch(error => { if (active) setResult({ key, error: message(error) }) })
-    return () => { active = false }
-  }, [group, day, key])
+    let loading = false
+    async function load() {
+      if (!active || loading || !group) return
+      loading = true
+      try {
+        const feed = await api.groupFeed(group, day)
+        if (active) setResult({ key, feed })
+      } catch (error) {
+        if (active) setResult({ key, error: message(error) })
+      } finally {
+        loading = false
+      }
+    }
+    void load()
+    const timer = interval ? window.setInterval(() => { if (!document.hidden) void load() }, interval) : undefined
+    return () => { active = false; window.clearInterval(timer) }
+  }, [group, day, key, interval])
   return result?.key === key ? result : { key }
 }
 
@@ -97,7 +110,7 @@ export function Groups({ workspace, today, userId, refresh }: {
   const [filter, setFilter] = useState('')
   const { data: inbox, reload: refreshInbox } = useSocial(api.groupInbox, 12_000)
   const mobileOpen = Boolean(search.get('id')) && search.get('list') !== '1'
-  const { feed, error: feedError } = useFeed(group?.id, day, version)
+  const { feed, error: feedError } = useFeed(group?.id, day, version, 8_000)
   const inboxByGroup = new Map(inbox?.map(item => [item.group_id, item]))
   const query = filter.trim().toLowerCase()
   const listed = workspace.groups.filter(item => item.name.toLowerCase().includes(query)).sort((a,b) =>
@@ -170,7 +183,7 @@ export function Groups({ workspace, today, userId, refresh }: {
               <DayControl value={day} max={today} change={value => setSearch({ id: group.id, view: 'checkins', day: value })} />
               {feedError ? <Notice error>{feedError}</Notice> : feed ? (feed.posts.length
                 ? feed.posts.map(post => <PostCard key={post.id} post={post} own={post.owner_id === userId} />)
-                : <Empty href={`/check-in?day=${day}`} label="Add a check-in">No check-ins for {formatDay(day)} yet.</Empty>)
+                : <Empty href={`/check-in?day=${day}&group=${group.id}`} label="Add a check-in">No check-ins for {formatDay(day)} yet.</Empty>)
                 : <Notice>Loading check-ins…</Notice>}
             </div> : <GroupChat key={group.id} groupId={group.id} userId={userId} today={today} members={feed?.members} onActivity={refreshInbox} />}
         </> : <Empty>Create a group to start a conversation.</Empty>}

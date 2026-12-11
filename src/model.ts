@@ -53,7 +53,7 @@ export type ChatMessage = Appearance & {
   body: string | null
   created_at: string
   accomplishment: Post | null
-  activity?: Poke | WeeklyRecap | Duel | null
+  activity?: Poke | WeeklyRecap | Duel | { kind: 'group_challenge'; title: string } | null
 }
 export type Workspace = { profile: Profile | null; devices: Devices; groups: Group[]; posts: ProfilePost[]; storage_bytes: number }
 

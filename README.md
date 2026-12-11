@@ -42,7 +42,7 @@ Open [the local app](http://localhost:5173). Click **Create a local test account
 - Start and accept duels in group chat. A duel finishes when both people save the required check-in. The chat shows completion without a winner, ranking, or award.
 - Create a group challenge from that group’s **Challenges** tab. Choose a combined daily cap or one cap each member must meet. The roster is set at creation, and only check-ins shared with that group count. For each challenge, the cutoff is 1:00 a.m. after its last date in the creator’s timezone.
 - Group owners can name badges for consecutive on-time check-ins shared with the group. Personal goals and earned badges appear on the profile, along with completed weekly recaps that can be shared in chat.
-- Profiles are private by default. A visible profile exposes usage totals and achievements to signed-in members. Group access still controls screenshots, chats, and group badge details.
+- New profiles are visible to signed-in members by default. Members can make their profile private from **Customize profile**. A visible profile exposes usage totals and achievements. Group access controls screenshots, chats, and group badge details.
 
 ## Tests
 

@@ -80,6 +80,11 @@ export const api = {
   saveCheckin: (draft: Draft, entries: EntryInput[]) => rpc<string[]>('save_checkin', {
     target_id: draft.id, expected_revision: draft.revision, items: entries,
   }),
+  publishCheckin: (draft: Draft, entries: EntryInput[], group: string) => rpc<string[]>('publish_checkin', {
+    target_id: draft.id, expected_revision: draft.revision, items: entries, group_ids: [group],
+  }),
+  shareCheckinToGroup: (id: string, group: string) =>
+    rpc<void>('share_checkin_to_group', { target_id: id, target_group: group }),
   setCheckinGroups: (id: string, groups: string[]) =>
     rpc<void>('set_checkin_groups', { target_id: id, group_ids: groups }),
   deleteCheckin: (id: string) => rpc<string[]>('delete_checkin', { target_id: id }),
