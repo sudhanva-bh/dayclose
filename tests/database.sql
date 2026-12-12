@@ -75,6 +75,10 @@ declare
   screenshot text;
   phone_token text := repeat('a',64);
   phone_grant uuid := gen_random_uuid();
+  replacement_token text := repeat('c',64);
+  replacement_grant uuid := gen_random_uuid();
+  tab_token text := repeat('d',64);
+  tab_grant uuid := gen_random_uuid();
   total jsonb;
 begin
   perform set_config('request.jwt.claim.sub',owner::text,true);
@@ -189,6 +193,45 @@ begin
   if dayclose.can_read(screenshot) then raise exception 'A synced screenshot leaked to a group member'; end if;
   if public.get_device_preferences()->'phone'->'productivity_apps' is distinct from '[]'::jsonb
     then raise exception 'Another account can read productivity apps'; end if;
+
+  perform set_config('request.jwt.claim.sub',owner::text,true);
+  if public.sync_android_recent_apps(repeat('b',64), '[{"package":"com.example.notes","name":"Notes"}]'::jsonb)
+    then raise exception 'Inactive sync token refreshed recent apps'; end if;
+  begin
+    perform public.sync_android_recent_apps(phone_token, '[{"package":"com.example.notes","name":"Notes","duration":60}]'::jsonb);
+    raise exception 'Extra usage metadata was accepted';
+  exception when raise_exception then
+    if sqlerrm <> 'Invalid Android app entry' then raise; end if;
+  end;
+  if not public.sync_android_recent_apps(phone_token, '[{"package":"com.example.notes","name":"Notes"},{"package":"com.example.docs","name":"Docs"}]'::jsonb)
+    then raise exception 'Phone recent apps upload failed'; end if;
+  perform public.enable_android_screen_time(tab_token,today,tab_grant,'tab');
+  if not public.sync_android_recent_apps(tab_token, '[{"package":"com.example.reader","name":"Reader"}]'::jsonb)
+    then raise exception 'Tablet recent apps upload failed'; end if;
+  if public.get_device_preferences()->'phone'->'available_apps' is distinct from
+    '[{"name":"Docs","package":"com.example.docs"},{"name":"Notes","package":"com.example.notes"}]'::jsonb
+    or public.get_device_preferences()->'tab'->'available_apps' is distinct from
+    '[{"name":"Reader","package":"com.example.reader"}]'::jsonb
+    then raise exception 'Recent app lists were not stored independently per slot'; end if;
+  if public.view_profile(owner)::text like '%com.example.notes%'
+    or public.group_feed(team,today)::text like '%com.example.notes%'
+    or public.weekly_recap(last_week)::text like '%com.example.notes%'
+    then raise exception 'Recent or productivity apps leaked to profile, group, or recap'; end if;
+
+  perform set_config('request.jwt.claim.sub',peer::text,true);
+  if public.get_device_preferences()->'phone'->>'available_apps' is not null
+    then raise exception 'Another account can read recent apps'; end if;
+
+  perform set_config('request.jwt.claim.sub',owner::text,true);
+  perform public.enable_android_screen_time(replacement_token,today,replacement_grant,'phone');
+  if public.sync_android_recent_apps(phone_token, '[{"package":"com.old.app","name":"Old"}]'::jsonb)
+    then raise exception 'Replaced sync token still updated recent apps'; end if;
+  if public.get_device_preferences()->'phone'->>'available_apps' is not null
+    then raise exception 'Replacement device inherited old recent apps'; end if;
+  perform public.disable_android_screen_time(tab_grant);
+  if public.get_device_preferences()->'tab'->>'available_apps' is not null
+    or (public.get_device_preferences()->'tab'->>'connected')::boolean
+    then raise exception 'Disabled device kept recent apps'; end if;
 
   perform set_config('request.jwt.claim.sub',outsider::text,true);
   begin

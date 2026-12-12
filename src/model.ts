@@ -25,9 +25,11 @@ export type DeviceTotal = {
 }
 export type DeviceTotals = Partial<Record<Slot, DeviceTotal>>
 export type DeviceWeekTotals = Record<string, DeviceTotals>
+export type RecentApp = { package: string; name: string }
 export type DevicePreference = {
   visible: boolean; connected: boolean; last_synced_at: string | null
   productivity_apps: string[]; productivity_revision: number
+  available_apps?: RecentApp[] | null
 }
 export type DevicePreferences = Partial<Record<Slot, DevicePreference>>
 export type CheckinTiming = 'on_time' | 'late' | 'not_applicable'

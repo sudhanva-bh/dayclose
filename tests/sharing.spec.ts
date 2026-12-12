@@ -341,6 +341,11 @@ test('moves a mismatched screenshot, preserves its total, and shows history in t
   })
   const ninaClient = createClient(url, key, { auth: { persistSession: false }, global: { headers: { Authorization: `Bearer ${token}` } } })
   const syncToken = randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '')
+  const tabGrant = randomUUID()
+  const tabToken = randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '')
+  expect((await ninaClient.rpc('save_settings', {
+    display_name: 'Nina', time_zone: 'UTC', device_names: { phone: 'My phone', tab: 'My tablet' },
+  })).error).toBeNull()
   expect((await ninaClient.rpc('enable_android_screen_time', {
     sync_token: syncToken, since_day: today, target_grant: randomUUID(), target_slot: 'phone',
   })).error).toBeNull()
@@ -348,11 +353,63 @@ test('moves a mismatched screenshot, preserves its total, and shows history in t
   await expect(page.getByRole('heading', { name: 'Connected devices' })).toBeVisible()
   await expect(page.getByText('Connected · Waiting for first sync')).toBeVisible()
   const phonePreferences = page.getByRole('form', { name: 'My phone preferences' })
+  const tabPreferences = page.getByRole('form', { name: 'My tablet preferences' })
+  await expect(phonePreferences.getByText('Waiting for app list from Android.')).toBeVisible()
+  await expect(tabPreferences.getByLabel('Show this device to others')).toBeVisible()
+  await expect(tabPreferences.getByText('Productivity apps')).toHaveCount(0)
+
+  const anonClient = createClient(url, key, { auth: { persistSession: false } })
+  expect((await anonClient.rpc('sync_android_recent_apps', {
+    sync_token: syncToken,
+    apps: [
+      { package: 'com.example.notes', name: 'Notes' },
+      { package: 'com.example.reader', name: 'Reader' },
+    ],
+  })).data).toBe(true)
+  expect((await ninaClient.rpc('enable_android_screen_time', {
+    sync_token: tabToken, since_day: today, target_grant: tabGrant, target_slot: 'tab',
+  })).error).toBeNull()
+  expect((await anonClient.rpc('sync_android_recent_apps', {
+    sync_token: tabToken,
+    apps: [{ package: 'com.tab.sketch', name: 'Sketch' }],
+  })).data).toBe(true)
+
+  await page.reload()
   await phonePreferences.getByLabel('Show this device to others').uncheck()
-  await phonePreferences.getByLabel('Productivity apps').fill('com.example.notes')
+  await phonePreferences.getByLabel('Search productivity apps').fill('notes')
+  await expect(phonePreferences.getByLabel(/Reader/)).toHaveCount(0)
+  await phonePreferences.getByLabel(/Notes/).check()
   await phonePreferences.getByRole('button', { name: 'Save device settings' }).click()
   await expect(phonePreferences.getByText('Saved.')).toBeVisible()
-  const anonClient = createClient(url, key, { auth: { persistSession: false } })
+
+  await tabPreferences.getByLabel(/Sketch/).check()
+  await tabPreferences.getByRole('button', { name: 'Save device settings' }).click()
+  await expect(tabPreferences.getByText('Saved.')).toBeVisible()
+
+  // Another account cannot read Nina's device preferences or app lists
+  const otherClient = createClient(url, key, { auth: { persistSession: false } })
+  expect((await otherClient.auth.signUp({ email: `other-${randomUUID()}@example.test`, password })).error).toBeNull()
+  const { data: otherPrefs, error: otherPrefsError } = await otherClient.rpc('get_device_preferences')
+  expect(otherPrefsError).toBeNull()
+  expect(otherPrefs).toEqual({})
+
+  // Refresh phone recent apps without com.example.notes -> saved selection stays visible and removable
+  expect((await anonClient.rpc('sync_android_recent_apps', {
+    sync_token: syncToken,
+    apps: [{ package: 'com.example.reader', name: 'Reader' }],
+  })).data).toBe(true)
+  await page.reload()
+  await expect(phonePreferences.getByLabel(/com\.example\.notes/)).toBeChecked()
+  await expect(tabPreferences.getByLabel(/Sketch/)).toBeChecked()
+  await phonePreferences.getByRole('button', { name: 'Remove' }).click()
+  await expect(phonePreferences.getByLabel(/com\.example\.notes/)).toHaveCount(0)
+
+  // Turning off sync on tablet hides its productivity checklist while preserving visibility setting
+  expect((await ninaClient.rpc('disable_android_screen_time', { target_grant: tabGrant })).error).toBeNull()
+  await page.reload()
+  await expect(tabPreferences.getByText('Productivity apps')).toHaveCount(0)
+  await expect(tabPreferences.getByLabel('Show this device to others')).toBeVisible()
+
   const { data: syncedOk, error: syncRpcError } = await anonClient.rpc('sync_android_screen_time', {
     sync_token: syncToken,
     totals: [{ report_day: today, minutes: 160, productivity_minutes: 25, productivity_revision: 1,
