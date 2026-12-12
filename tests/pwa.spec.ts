@@ -132,15 +132,45 @@ test('shows contextual iOS Add to Home Screen guide and notification toggles', a
     expect(box!.width).toBe(390)
     expect(box!.height).toBe(844)
 
-    await mobilePage.getByLabel('Message', { exact: true }).fill('First message')
+    const messageBox = mobilePage.getByLabel('Message', { exact: true })
+    await messageBox.click()
+    await messageBox.fill('First message')
     await mobilePage.getByRole('button', { name: 'Send', exact: true }).click()
-    await mobilePage.getByLabel('Message', { exact: true }).fill('Second message')
+    await expect(messageBox).toBeFocused()
+    await expect(messageBox).toHaveValue('')
+    await messageBox.fill('Second message')
     await mobilePage.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect(messageBox).toBeFocused()
 
     const transcript = mobilePage.getByRole('log')
     await expect(transcript.locator('.chat-day-divider')).toHaveText('Today')
     await expect(transcript.locator('.chat-message.group-start')).toHaveCount(1)
     await expect(transcript.locator('.chat-message.group-continued')).toHaveCount(1)
+
+    await mobilePage.getByRole('button', { name: 'Members', exact: true }).click()
+    await mobilePage.getByRole('button', { name: 'Create invite link' }).click()
+    const inviteHref = await mobilePage.getByLabel(/Single-use link/).inputValue()
+    await mobilePage.getByRole('button', { name: 'Chat', exact: true }).click()
+
+    const peerContext = await browser.newContext({ baseURL })
+    const peerPage = await peerContext.newPage()
+    try {
+      await peerPage.goto('/')
+      await signUp(peerPage, 'PeerTyper')
+      await peerPage.goto(inviteHref)
+      await peerPage.getByRole('button', { name: 'Accept invite' }).click()
+      await expect(peerPage.getByRole('log')).toBeVisible()
+      await expect(mobilePage.getByText('2 members')).toBeVisible()
+
+      const peerBox = peerPage.getByLabel('Message', { exact: true })
+      await peerBox.click()
+      await peerBox.type('Hey there')
+      await expect(mobilePage.getByRole('status')).toContainText('PeerTyper is typing')
+      await peerBox.fill('')
+      await expect(mobilePage.getByRole('status')).toHaveCount(0)
+    } finally {
+      await peerContext.close()
+    }
   } finally {
     await mobileContext.close()
   }

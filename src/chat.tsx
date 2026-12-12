@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { Bell, ChevronDown, Plus, Reply, Send, Swords, Trophy, X } from 'lucide-react'
-import { api, message } from './api'
+import { api, message, supabase } from './api'
 import { durationLabel, formatDay, postTotal, shiftDay } from './model'
 import type { ChatMessage, Duel, Member, Post } from './model'
 import { PokeNote, RecapSummary } from './social'
@@ -11,6 +11,9 @@ import { useReturnLink, withReturn } from './navigation'
 const pageSize = 50
 const refreshMs = 4_000
 const groupGapMs = 5 * 60_000
+const typingThrottleMs = 2_000
+const typingIdleMs = 3_200
+const typingExpireMs = 4_500
 const messageTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 const dayDividerFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
 type ChatAction = 'poke' | 'duel'
@@ -46,15 +49,25 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
   const [sending, setSending] = useState(false)
   const [version, setVersion] = useState(0)
   const [action, setAction] = useState<ChatAction>()
+  const [typingUsers, setTypingUsers] = useState<Record<string, number>>({})
   const { pathname, search } = useLocation()
   const others = members.filter(member => member.id !== userId)
+  const othersRef = useRef(others)
+  othersRef.current = others
   const list = useRef<HTMLDivElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
   const menu = useRef<HTMLDetailsElement>(null)
   const menuTrigger = useRef<HTMLElement>(null)
   const follow = useRef(true)
   const latestSeen = useRef<number>(null)
+  const sendingRef = useRef(false)
   const pending = useRef<{ text: string; id: string; replyTo?: number }>(null)
+  const channelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(null)
+  const channelJoinedRef = useRef(false)
+  const bodyRef = useRef(body)
+  bodyRef.current = body
+  const typingSentAtRef = useRef(0)
+  const typingTimerRef = useRef<number>(undefined)
   const focusMessage = new URLSearchParams(search).get('message')
   const focusedMessage = useRef<string>(null)
 
@@ -67,10 +80,18 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
       try {
         const result = await api.groupChat(groupId, before)
         if (active) {
-          const latest = result.at(-1)?.id
+          const latest = result.at(-1)
           if (before === undefined && latest !== undefined) {
-            if (!follow.current && latestSeen.current !== null && latest > latestSeen.current) setNewMessages(true)
-            latestSeen.current = latest
+            if (!follow.current && latestSeen.current !== null && latest.id > latestSeen.current) setNewMessages(true)
+            if (latestSeen.current !== null && latest.id > latestSeen.current) {
+              setTypingUsers(current => {
+                if (!(latest.sender_id in current)) return current
+                const next = { ...current }
+                delete next[latest.sender_id]
+                return next
+              })
+            }
+            latestSeen.current = latest.id
           }
           setMessages(result)
           setLoadError('')
@@ -97,9 +118,104 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
     }
   }, [groupId, before, version])
 
+  const emitTyping = (active: boolean) => {
+    window.clearTimeout(typingTimerRef.current)
+    typingTimerRef.current = undefined
+    const channel = channelRef.current
+    if (!channel || !channelJoinedRef.current) return
+
+    if (!active) {
+      if (typingSentAtRef.current === 0) return
+      typingSentAtRef.current = 0
+      void channel.send({ type: 'broadcast', event: 'typing', payload: { userId, typing: false } })
+      return
+    }
+
+    const now = Date.now()
+    if (now - typingSentAtRef.current >= typingThrottleMs) {
+      typingSentAtRef.current = now
+      void channel.send({ type: 'broadcast', event: 'typing', payload: { userId, typing: true } })
+    }
+    typingTimerRef.current = window.setTimeout(() => {
+      typingSentAtRef.current = 0
+      if (channelJoinedRef.current) {
+        void channelRef.current?.send({ type: 'broadcast', event: 'typing', payload: { userId, typing: false } })
+      }
+    }, typingIdleMs)
+  }
+
+  useEffect(() => {
+    setTypingUsers({})
+    typingSentAtRef.current = 0
+    channelJoinedRef.current = false
+    if (!supabase) return
+
+    const channel = supabase
+      .channel(`group-chat:${groupId}`, { config: { broadcast: { self: false } } })
+      .on('broadcast', { event: 'typing' }, ({ payload }) => {
+        const senderId = typeof payload?.userId === 'string' ? payload.userId : ''
+        if (!senderId || senderId === userId) return
+        if (!othersRef.current.some(member => member.id === senderId)) return
+        if (payload?.typing === true) {
+          setTypingUsers(current => ({ ...current, [senderId]: Date.now() + typingExpireMs }))
+        } else {
+          setTypingUsers(current => {
+            if (!(senderId in current)) return current
+            const next = { ...current }
+            delete next[senderId]
+            return next
+          })
+        }
+      })
+      .subscribe(status => {
+        channelJoinedRef.current = status === 'SUBSCRIBED'
+        if (status === 'SUBSCRIBED' && bodyRef.current.trim().length > 0) {
+          emitTyping(true)
+        }
+      })
+
+    channelRef.current = channel
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') emitTyping(false)
+    }
+    document.addEventListener('visibilitychange', onHidden)
+
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden)
+      emitTyping(false)
+      channelJoinedRef.current = false
+      channelRef.current = null
+      void supabase?.removeChannel(channel)
+    }
+  }, [groupId, userId])
+
+  const hasTyping = Object.keys(typingUsers).length > 0
+  useEffect(() => {
+    if (!hasTyping) return
+    const timer = window.setInterval(() => {
+      const now = Date.now()
+      setTypingUsers(current => {
+        let changed = false
+        const next: Record<string, number> = {}
+        for (const [id, until] of Object.entries(current)) {
+          if (until > now) next[id] = until
+          else changed = true
+        }
+        return changed ? next : current
+      })
+    }, 500)
+    return () => window.clearInterval(timer)
+  }, [hasTyping])
+
+  const typingNames = others
+    .filter(member => (typingUsers[member.id] ?? 0) > Date.now())
+    .map(member => member.name)
+
   useLayoutEffect(() => {
-    if (messages && list.current && follow.current) list.current.scrollTop = list.current.scrollHeight
-  }, [messages])
+    if ((messages || typingNames.length > 0) && list.current && follow.current) {
+      list.current.scrollTop = list.current.scrollHeight
+    }
+  }, [messages, typingNames.length])
 
   useEffect(() => {
     if (focusMessage && focusedMessage.current !== focusMessage && messages?.some(item => String(item.id) === focusMessage)) {
@@ -130,22 +246,30 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
 
   async function send() {
     const text = body.trim()
-    if (!text || sending) return
-    const replyTo = reply?.id
+    if (!text || sendingRef.current) return
+    const previousBody = body
+    const previousReply = reply
+    const replyTo = previousReply?.id
     const id = pending.current?.text === text && pending.current.replyTo === replyTo ? pending.current.id : crypto.randomUUID()
     pending.current = { text, id, replyTo }
+    sendingRef.current = true
     setSending(true)
     setSendError('')
+    setBody('')
+    setReply(undefined)
+    emitTyping(false)
+    composer.current?.focus({ preventScroll: true })
     try {
       if (replyTo !== undefined) await api.sendReply(groupId, text, id, replyTo)
       else await api.sendMessage(groupId, text, id)
       pending.current = null
-      setBody('')
-      setReply(undefined)
       showLatest()
     } catch (error) {
       setSendError(message(error))
+      setBody(current => current || previousBody)
+      if (previousReply) setReply(current => current ?? previousReply)
     } finally {
+      sendingRef.current = false
       setSending(false)
     }
   }
@@ -280,6 +404,14 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
             </div>
           })}
         </div>}
+    {typingNames.length > 0 && <div className="chat-typing" role="status" aria-live="polite">
+      <span className="chat-typing-dots" aria-hidden="true"><i /><i /><i /></span>
+      <span>{typingNames.length === 1
+        ? `${typingNames[0]} is typing`
+        : typingNames.length === 2
+          ? `${typingNames[0]} and ${typingNames[1]} are typing`
+          : `${typingNames.length} people are typing`}</span>
+    </div>}
     </div>
     <div className="chat-dock">
       {newMessages && !before && <button className="text-link" onClick={() => {
@@ -304,15 +436,27 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
             <button type="button" onClick={() => openAction('duel')}><Swords size={16} /> Start duel</button>
           </div>
         </details>}
-        <textarea ref={composer} rows={1} maxLength={1000} aria-label="Message" placeholder="Write a message…" value={body} disabled={sending}
-          onChange={event => setBody(event.target.value)}
+        <textarea ref={composer} rows={1} maxLength={1000} aria-label="Message" placeholder="Write a message…" value={body}
+          onChange={event => {
+            const next = event.target.value
+            setBody(next)
+            emitTyping(next.trim().length > 0)
+          }}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault()
               void send()
             }
           }} />
-        <button className="button primary chat-send" aria-label="Send" title="Send" disabled={sending || !body.trim()}><Send size={17} /></button>
+        <button
+          type="submit"
+          className="button primary chat-send"
+          aria-label="Send"
+          title="Send"
+          disabled={sending || !body.trim()}
+          onPointerDown={event => event.preventDefault()}
+          onMouseDown={event => event.preventDefault()}
+        ><Send size={17} /></button>
       </form>
     </div>
     {action && <ChatActionDialog action={action} groupId={groupId} today={today} members={others} onClose={closeAction}
