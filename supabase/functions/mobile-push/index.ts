@@ -7,6 +7,7 @@ type Push = {
   kind: string;
   event_key: string;
   group_id: string | null;
+  chat_access: string | null;
 };
 
 function authorized(provided: string, expected: string) {
@@ -56,7 +57,7 @@ Deno.serve(async (request) => {
     });
     const bearer = await auth.getAccessToken();
     if (!bearer) throw new Error("FCM authorization failed");
-    const jobs = await rpc<Push[]>("claim_mobile_push", {});
+    const jobs = await rpc<Push[]>("claim_mobile_push_delivery", {});
     const results = await Promise.allSettled(jobs.map(async (job) => {
       const response = await fetch(
         `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(project)}/messages:send`,
@@ -71,6 +72,7 @@ Deno.serve(async (request) => {
                 event: job.event_key,
                 owner: job.owner_id,
                 ...(job.group_id ? { group: job.group_id } : {}),
+                ...(job.chat_access ? { push_id: String(job.id), chat_access: job.chat_access } : {}),
               },
               android: {
                 priority: job.kind === "chat" || job.kind === "deadline" ? "high" : "normal",
