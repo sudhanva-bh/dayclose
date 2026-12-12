@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { Bell, ChevronDown, Plus, Reply, Send, Swords, Trophy, X } from 'lucide-react'
 import { api, message, supabase } from './api'
+import { setActiveChatGroup } from './notifications'
 import { durationLabel, formatDay, postTotal, shiftDay } from './model'
 import type { ChatMessage, Duel, Member, Post } from './model'
 import { PokeNote, RecapSummary } from './social'
@@ -35,8 +36,8 @@ function formatDayDivider(iso: string) {
   return dayDividerFormat.format(date)
 }
 
-export function GroupChat({ groupId, userId, today, members = [], onActivity }: {
-  groupId: string; userId: string; today: string; members?: Member[]; onActivity: () => void
+export function GroupChat({ groupId, userId, today, members = [], active = true, onActivity }: {
+  groupId: string; userId: string; today: string; members?: Member[]; active?: boolean; onActivity: () => void
 }) {
   const [cursors, setCursors] = useState<number[]>([])
   const before = cursors.at(-1)
@@ -188,6 +189,40 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
       void supabase?.removeChannel(channel)
     }
   }, [groupId, userId])
+
+  useEffect(() => {
+    if (!active) {
+      void setActiveChatGroup(userId, null)
+      return
+    }
+    const syncActive = () => {
+      void setActiveChatGroup(userId, document.visibilityState === 'visible' ? groupId : null)
+    }
+    const clearActive = () => {
+      void setActiveChatGroup(userId, null)
+    }
+    syncActive()
+    const heartbeat = window.setInterval(syncActive, 40_000)
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'dayclose:chat-message' && event.data?.groupId === groupId) {
+        setVersion(value => value + 1)
+      }
+    }
+    document.addEventListener('visibilitychange', syncActive)
+    window.addEventListener('pagehide', clearActive)
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage)
+    }
+    return () => {
+      window.clearInterval(heartbeat)
+      document.removeEventListener('visibilitychange', syncActive)
+      window.removeEventListener('pagehide', clearActive)
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage)
+      }
+      clearActive()
+    }
+  }, [groupId, userId, active])
 
   const hasTyping = Object.keys(typingUsers).length > 0
   useEffect(() => {

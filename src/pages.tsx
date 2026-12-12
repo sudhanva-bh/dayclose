@@ -134,6 +134,15 @@ export function Groups({ workspace, today, userId, refresh }: {
   const [filter, setFilter] = useState('')
   const { data: inbox, reload: refreshInbox } = useSocial(api.groupInbox, 12_000)
   const mobileOpen = group?.id === search.get('id') && search.get('list') !== '1'
+  const [narrowScreen, setNarrowScreen] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches)
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 760px)')
+    const sync = () => setNarrowScreen(media.matches)
+    sync()
+    media.addEventListener('change', sync)
+    return () => media.removeEventListener('change', sync)
+  }, [])
   const { feed, error: feedError } = useFeed(group?.id, day, version, 8_000)
   const inboxByGroup = new Map(inbox?.map(item => [item.group_id, item]))
   const query = filter.trim().toLowerCase()
@@ -212,7 +221,7 @@ export function Groups({ workspace, today, userId, refresh }: {
                 ? feed.posts.map(post => <PostCard key={post.id} post={post} own={post.owner_id === userId} />)
                 : <Empty>No check-ins for {formatDay(day)} yet.</Empty>)
                 : <Notice>Loading check-ins…</Notice>}
-            </div> : <GroupChat key={group.id} groupId={group.id} userId={userId} today={today} members={feed?.members} onActivity={refreshInbox} />}
+            </div> : <GroupChat key={group.id} groupId={group.id} userId={userId} today={today} members={feed?.members} active={!narrowScreen || mobileOpen} onActivity={refreshInbox} />}
         </> : <Empty>Create a group to start a conversation.</Empty>}
       </div>
     </div>

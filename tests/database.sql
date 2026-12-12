@@ -278,6 +278,7 @@ declare
   web_payload jsonb;
   web_push_id bigint;
   web_push_access text;
+  suppressed_id bigint;
   push_id bigint;
   push_access text;
   progress jsonb;
@@ -330,6 +331,18 @@ begin
   end if;
   perform set_config('request.jwt.claim.sub',peer::text,true);
   perform public.register_web_push(web_installation,web_sub,array['chat']);
+  perform public.set_active_push_group(web_installation,team);
+  perform set_config('request.jwt.claim.sub',owner::text,true);
+  perform public.send_group_message(team,'Active window message',gen_random_uuid());
+  select id into suppressed_id from dayclose.messages where group_id=team and body='Active window message';
+  if exists(
+    select 1 from public.claim_mobile_push_delivery()
+    where event_key='message:' || suppressed_id and token=web_sub->>'endpoint'
+  ) then
+    raise exception 'Queued chat push even though web user was actively viewing that group';
+  end if;
+  perform set_config('request.jwt.claim.sub',peer::text,true);
+  perform public.set_active_push_group(web_installation,null);
   perform public.register_web_push(web_installation,null,array[]::text[]);
   if exists(select 1 from dayclose.mobile_push_devices where installation=web_installation) then
     raise exception 'Empty Web Push kinds did not clear installation';

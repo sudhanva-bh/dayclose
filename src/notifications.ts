@@ -22,6 +22,8 @@ type StoredNotificationState = {
   installation: string
   owner?: string
   kinds: NotificationKind[]
+  activeGroup?: string | null
+  endpoint?: string | null
   pendingSubscription?: PushSubscriptionJSON | null
 }
 
@@ -49,6 +51,7 @@ export interface BeforeInstallPromptEvent extends Event {
 
 let swPromise: Promise<ServiceWorkerRegistration | null> | null = null
 let lastSyncedSignature = ''
+let currentActiveGroup: string | null = null
 
 export function isValidNotificationKind(value: string): value is NotificationKind {
   return validKinds.has(value)
@@ -238,10 +241,17 @@ export async function loadWebPushStatus(userId: string): Promise<WebPushStatus> 
   if (stored.owner && stored.owner !== userId) {
     await unsubscribeBrowserPush()
     lastSyncedSignature = ''
-    stored = { installation: stored.installation, owner: userId, kinds: [] }
+    currentActiveGroup = null
+    stored = { installation: stored.installation, owner: userId, kinds: [], activeGroup: null, endpoint: null }
     writeLocalState(stored)
   } else {
-    void writeIndexedState(stored)
+    const existing = await readIndexedState()
+    await writeIndexedState({
+      ...stored,
+      activeGroup: currentActiveGroup ?? existing?.activeGroup ?? null,
+      endpoint: existing?.endpoint ?? null,
+      pendingSubscription: existing?.pendingSubscription ?? null,
+    })
   }
 
   let subscribed = false
@@ -292,7 +302,13 @@ export async function updateWebPushKinds(userId: string, nextKinds: Notification
   if (!subscription) throw new Error('Could not subscribe this browser to push notifications.')
   await api.registerWebPush(stored.installation, subscription, deduped)
   lastSyncedSignature = `${userId}:${subscription.endpoint}:${deduped.join(',')}`
-  writeLocalState({ installation: stored.installation, owner: userId, kinds: deduped })
+  writeLocalState({
+    installation: stored.installation,
+    owner: userId,
+    kinds: deduped,
+    activeGroup: currentActiveGroup,
+    endpoint: subscription.endpoint,
+  })
   return loadWebPushStatus(userId)
 }
 
@@ -326,12 +342,40 @@ export async function refreshWebPush(userId: string): Promise<void> {
 
   await api.registerWebPush(stored.installation, sub, stored.kinds)
   lastSyncedSignature = signature
-  writeLocalState({ installation: stored.installation, owner: userId, kinds: stored.kinds, pendingSubscription: null })
+  writeLocalState({
+    installation: stored.installation,
+    owner: userId,
+    kinds: stored.kinds,
+    activeGroup: currentActiveGroup,
+    endpoint: sub.endpoint,
+    pendingSubscription: null,
+  })
+}
+
+export async function setActiveChatGroup(userId: string, groupId: string | null): Promise<void> {
+  currentActiveGroup = groupId
+  const stored = readLocalState()
+  const existing = await readIndexedState()
+  await writeIndexedState({
+    installation: stored.installation,
+    owner: stored.owner ?? existing?.owner,
+    kinds: stored.kinds,
+    endpoint: existing?.endpoint ?? null,
+    pendingSubscription: existing?.pendingSubscription ?? null,
+    activeGroup: groupId,
+  })
+  if (!userId || stored.owner !== userId || !stored.kinds.includes('chat')) return
+  try {
+    await api.setActivePushGroup(stored.installation, groupId)
+  } catch {
+    // Active chat suppression is best-effort and expires automatically.
+  }
 }
 
 export async function clearWebPush(revokeRemote = true): Promise<void> {
   const stored = readLocalState()
   lastSyncedSignature = ''
+  currentActiveGroup = null
   await unsubscribeBrowserPush()
   if (revokeRemote) {
     try {
@@ -340,5 +384,5 @@ export async function clearWebPush(revokeRemote = true): Promise<void> {
       // Browser subscription has already been unsubscribed locally.
     }
   }
-  writeLocalState({ installation: stored.installation, kinds: [] })
+  writeLocalState({ installation: stored.installation, kinds: [], activeGroup: null, endpoint: null })
 }

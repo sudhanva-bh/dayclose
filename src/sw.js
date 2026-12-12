@@ -168,6 +168,29 @@ self.addEventListener('push', (event) => {
     const ownerMatches = !saved?.owner || !data?.owner || saved.owner === data.owner
     const kindAllowed = !Array.isArray(saved?.kinds) || !kind || saved.kinds.includes(kind)
 
+    if (ownerMatches && kind === 'chat' && data?.group) {
+      const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      const visibleClients = list.filter((client) => client.url.startsWith(self.location.origin) && client.visibilityState === 'visible')
+      const viewingSameGroup = visibleClients.some((client) => {
+        if (saved?.activeGroup === data.group) return true
+        try {
+          const url = new URL(client.url)
+          if (url.pathname !== '/groups' || url.searchParams.get('list') === '1') return false
+          const view = url.searchParams.get('view') ?? (url.searchParams.has('day') ? 'checkins' : 'chat')
+          return view === 'chat' && url.searchParams.get('id') === data.group
+        } catch {
+          return false
+        }
+      })
+      if (viewingSameGroup) {
+        for (const client of visibleClients) {
+          client.postMessage({ type: 'dayclose:chat-message', groupId: data.group })
+        }
+        const isApplePush = typeof saved?.endpoint === 'string' && saved.endpoint.includes('web.push.apple.com')
+        if (!isApplePush) return
+      }
+    }
+
     // iOS 16.4+ Safari revokes subscriptions after silent push events, so always display a visible notification.
     if (ownerMatches && kindAllowed && kind === 'chat' && data?.push_id && data?.chat_access) {
       const preview = await fetchChatPreview(data.push_id, data.chat_access)
