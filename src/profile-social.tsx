@@ -164,8 +164,8 @@ function WeeklyRecaps({ today, groups }: { today: string; groups: Group[] }) {
   function changeWeek(direction: number) { setOffset(current => Math.min(0, current + direction)); setStatus(''); setShareError('') }
   return <section className="panel social-panel">
     <SectionTitle title="Weekly recap"><div className="action-row">
-      <button className="icon-button" aria-label="Previous recap week" disabled={busy} onClick={() => changeWeek(-7)}><ChevronLeft size={16} /></button>
-      <button className="icon-button" aria-label="Next recap week" disabled={busy || week >= lastWeek} onClick={() => changeWeek(7)}><ChevronRight size={16} /></button>
+      <button className="icon-button" aria-label="Previous recap week" disabled={busy} onClick={() => changeWeek(-1)}><ChevronLeft size={16} /></button>
+      <button className="icon-button" aria-label="Next recap week" disabled={busy || week >= lastWeek} onClick={() => changeWeek(1)}><ChevronRight size={16} /></button>
     </div></SectionTitle>
     {error ? <Notice error>{error}</Notice> : data ? <RecapSummary recap={data} /> : <Notice>Loading recap…</Notice>}
     {groups.length > 0 && <form className="social-form" onSubmit={async event => {
