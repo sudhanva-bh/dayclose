@@ -233,6 +233,14 @@ begin
     or (public.get_device_preferences()->'tab'->>'connected')::boolean
     then raise exception 'Disabled device kept recent apps'; end if;
 
+  insert into public.updates (version_code, version_name, release_url, notes, mandatory)
+  values
+    (2, '1.0.1', 'https://github.com/sudhanva-bh/dayclose-mobile/releases/tag/v1.0.1', 'Bug fixes', false),
+    (5, '1.1.0', 'https://github.com/sudhanva-bh/dayclose-mobile/releases/download/v1.1.0/app-release.apk', 'Required sync update', true);
+  if (public.latest_app_update()->>'version_code')::int is distinct from 5
+    or (public.latest_app_update()->>'mandatory')::boolean is distinct from true
+    then raise exception 'latest_app_update did not return the highest version_code'; end if;
+
   perform set_config('request.jwt.claim.sub',outsider::text,true);
   begin
     perform public.group_challenges(team);
