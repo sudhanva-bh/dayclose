@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import type { Session } from '@supabase/supabase-js'
-import { ArrowRight, CalendarDays, Clock3, House, LockKeyhole, ScanLine, Settings as SettingsIcon, Target, UserRound, Users } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CalendarDays, Clock3, House, LockKeyhole, ScanLine, Target, UserRound, Users } from 'lucide-react'
 import { api, client, localAuth, message, supabase } from './api'
 import { Checkin } from './checkin'
-import { ChallengesPage } from './challenges'
+import { ChallengeDetailPage, ChallengePresetPage, ChallengesPage } from './challenges'
 import { localClock, shiftDay } from './model'
 import type { Workspace } from './model'
 import { Groups, Join, Profile, Settings, Today, validDay } from './pages'
 import { PublicProfile } from './profile-social'
 import { Avatar, Notice } from './ui'
+import { returnDestination } from './navigation'
 import './style.css'
 import './dashboard.css'
 import './social.css'
@@ -19,11 +20,16 @@ function Brand() {
   return <Link to="/" className="brand"><span className="brand-icon"><Clock3 size={23} strokeWidth={2.15} /></span><span>dayclose<span>.</span></span></Link>
 }
 
-function ProfileRoute({ userId }: { userId: string }) {
+function ProfileRoute({ userId, today }: { userId: string; today: string }) {
   const { profileId } = useParams()
-  return profileId === userId ? <Navigate to="/profile" replace />
-    : profileId && /^[0-9a-f-]{36}$/i.test(profileId) ? <PublicProfile key={profileId} profileId={profileId} />
-      : <Notice error>Profile not found.</Notice>
+  const { search } = useLocation()
+  const back = returnDestination(search) ?? { to: '/groups', label: 'Groups' }
+  if (profileId === userId) return <Navigate to={`/profile${search}`} replace />
+  return <>
+    <Link className="text-link back-link" to={back.to} replace><ArrowLeft size={16} /> Back to {back.label}</Link>
+    {profileId && /^[0-9a-f-]{36}$/i.test(profileId) ? <PublicProfile key={profileId} profileId={profileId} today={today} />
+      : <Notice error>Profile not found.</Notice>}
+  </>
 }
 
 function Login() {
@@ -99,7 +105,6 @@ const navigation = [
   { href: '/groups', label: 'Groups', icon: Users },
   { href: '/challenges', label: 'Challenges', icon: Target },
   { href: '/profile', label: 'Profile', icon: UserRound },
-  { href: '/settings', label: 'Settings', icon: SettingsIcon },
 ]
 
 function SignedIn({ session }: { session: Session }) {
@@ -108,14 +113,42 @@ function SignedIn({ session }: { session: Session }) {
   const [now, setNow] = useState(() => new Date())
   const [query] = useSearchParams()
   const location = useLocation()
-  const refresh = useCallback(async () => { setWorkspace(await api.workspace()) }, [])
+  const [groupsLocation, setGroupsLocation] = useState('/groups')
   useEffect(() => {
-    void refresh().catch(error => setError(message(error)))
+    if (location.pathname === '/groups') setGroupsLocation(location.pathname + location.search)
+  }, [location.pathname, location.search])
+  const revision = useRef(0)
+  const refresh = useCallback(async () => {
+    const version = ++revision.current
+    const next = await api.workspace()
+    if (version === revision.current) { setWorkspace(next); setError('') }
+  }, [])
+  useEffect(() => {
+    const revalidate = () => {
+      if (!document.hidden) {
+        setNow(new Date())
+        void refresh().catch(error => setError(message(error)))
+      }
+    }
+    revalidate()
     const interval = window.setInterval(() => setNow(new Date()), 30_000)
-    return () => window.clearInterval(interval)
-  }, [refresh])
+    window.addEventListener('focus', revalidate)
+    document.addEventListener('visibilitychange', revalidate)
+    return () => {
+      window.clearInterval(interval)
+      window.removeEventListener('focus', revalidate)
+      document.removeEventListener('visibilitychange', revalidate)
+    }
+  }, [refresh, location.pathname])
 
   const profile = workspace?.profile
+  const ready = Boolean(profile)
+  useLayoutEffect(() => {
+    if (ready && !location.hash) window.scrollTo(0, 0)
+  }, [location.pathname, ready])
+  useLayoutEffect(() => {
+    if (ready && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: 'start' })
+  }, [location.pathname, location.hash, ready])
   const { day: today, hour } = localClock(profile?.timezone ?? 'UTC', now)
   const checkinDay = hour === 0 ? shiftDay(today, -1) : today
   const day = validDay(query.get('day'), today)
@@ -125,7 +158,7 @@ function SignedIn({ session }: { session: Session }) {
     <aside className="sidebar">
       <Brand />
       {profile && <nav aria-label="Main navigation">{navigation.map(({ href, label, icon: Icon }) =>
-        <NavLink key={href} to={href} end={href === '/'}><Icon size={20} /><span>{label}</span></NavLink>
+        <NavLink key={href} to={href === '/groups' ? groupsLocation : href} end={href === '/'}><Icon size={20} /><span>{label}</span></NavLink>
       )}</nav>}
       <div className="sidebar-bottom">
         <div className="sidebar-private"><LockKeyhole size={16} /> Private groups</div>
@@ -147,9 +180,13 @@ function SignedIn({ session }: { session: Session }) {
               : <Navigate to={`/check-in?day=${checkinDay}`} replace />} />
             <Route path="/groups" element={<Groups workspace={workspace} today={today} userId={session.user.id} refresh={refresh} />} />
             <Route path="/challenges" element={<ChallengesPage today={today} />} />
+            <Route path="/challenges/presets/:slug" element={<ChallengePresetPage key={location.pathname} today={today} />} />
+            <Route path="/challenges/:challengeId" element={<ChallengeDetailPage key={location.pathname} today={today} timezone={profile.timezone} />} />
+            <Route path="/groups/:groupId/challenges/presets/:slug" element={<ChallengePresetPage key={location.pathname} today={today} />} />
+            <Route path="/groups/:groupId/challenges/:challengeId" element={<ChallengeDetailPage key={location.pathname} today={today} timezone={profile.timezone} />} />
             <Route path="/profile" element={<Profile workspace={workspace} today={today} hour={hour} refresh={refresh} userId={session.user.id} />} />
-            <Route path="/profile/:profileId" element={<ProfileRoute userId={session.user.id} />} />
-            <Route path="/history" element={<Navigate to="/profile" replace state={location.state} />} />
+            <Route path="/profile/:profileId" element={<ProfileRoute userId={session.user.id} today={today} />} />
+            <Route path="/history" element={<Navigate to="/profile?tab=history" replace state={location.state} />} />
             <Route path="/settings" element={<Settings workspace={workspace} refresh={refresh} />} />
             <Route path="/join" element={<Join refresh={refresh} />} />
             <Route path="*" element={<Navigate to="/" replace />} />

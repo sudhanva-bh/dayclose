@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
-import type { ChatMessage, Devices, Draft, EntryInput, Feed, Workspace } from './model'
+import type { ChallengeDetails, ChatMessage, DeviceTotals, Devices, Draft, EntryInput, Feed, Workspace } from './model'
 import type { AvatarStyle, BadgeRule, Challenge, ChallengeInput, Goal, GoalKind, GroupChallenge, GroupChallengeMode, VisibleProfile, WeeklyRecap } from './model'
 
 const url = import.meta.env.VITE_SUPABASE_URL
@@ -26,6 +26,7 @@ async function rpc<T>(name: string, args?: Record<string, unknown>): Promise<T> 
 
 export const api = {
   workspace: () => rpc<Workspace>('workspace'),
+  deviceScreenTime: (day: string) => rpc<DeviceTotals>('get_device_screen_time', { target_day: day }),
   saveSettings: (name: string, timezone: string, devices: Devices) =>
     rpc<void>('save_settings', { display_name: name, time_zone: timezone, device_names: devices }),
   createGroup: (name: string) => rpc<string>('create_group', { group_name: name }),
@@ -39,16 +40,21 @@ export const api = {
     rpc<ChatMessage[]>('get_group_chat', { target_group: group, before_message: before ?? null }),
   sendMessage: (group: string, body: string, clientId: string) =>
     rpc<void>('send_group_message', { target_group: group, message_body: body, client_message_id: clientId }),
+  sendReply: (group: string, body: string, clientId: string, replyTo: number) =>
+    rpc<void>('send_group_reply', { target_group: group, message_body: body, client_message_id: clientId, reply_to_message: replyTo }),
   poke: (group: string, recipient: string) => rpc<boolean>('poke_member', { target_group: group, recipient }),
   personalChallenges: () => rpc<Challenge[]>('personal_challenges'),
-  createPersonalChallenge: (challenge: ChallengeInput) => rpc<string>('create_personal_challenge', {
-    challenge_title: challenge.title, instructions: challenge.description, start_date: challenge.start, end_date: challenge.end, cap_minutes: challenge.cap,
+  startPersonalChallenge: (id: string, challenge: ChallengeInput) => rpc<string>('start_personal_challenge', {
+    challenge_id: id, challenge_title: challenge.title, instructions: challenge.description,
+    start_date: challenge.start, end_date: challenge.end, cap_minutes: challenge.cap, grace_count: challenge.grace,
   }),
   groupChallenges: (group: string) => rpc<GroupChallenge[]>('group_challenges', { target_group: group }),
-  createGroupChallenge: (group: string, mode: GroupChallengeMode, challenge: ChallengeInput) => rpc<string>('create_group_challenge', {
-    target_group: group, challenge_mode: mode, challenge_title: challenge.title, instructions: challenge.description,
-    start_date: challenge.start, end_date: challenge.end, cap_minutes: challenge.cap,
+  startGroupChallenge: (id: string, group: string, mode: GroupChallengeMode, challenge: ChallengeInput) => rpc<string>('start_group_challenge', {
+    challenge_id: id, target_group: group, challenge_mode: mode, challenge_title: challenge.title, instructions: challenge.description,
+    start_date: challenge.start, end_date: challenge.end, cap_minutes: challenge.cap, grace_count: challenge.grace,
   }),
+  challengeDetails: (id: string, group?: string) => rpc<ChallengeDetails>('challenge_details',
+    { target_id: id, ...(group ? { target_group: group } : {}) }),
   inviteDuel: (group: string, member: string, day: string) => rpc<string>('invite_duel', { target_group: group, recipient: member, duel_day: day }),
   respondDuel: (id: string, accept: boolean) => rpc<void>('respond_to_duel', { duel_id: id, accept }),
   goals: () => rpc<Goal[]>('personal_goals'),

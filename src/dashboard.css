@@ -91,3 +91,20 @@ progress::-moz-progress-bar { background: var(--green); border-radius: 99px; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   .button:hover, .heatmap-day[href]:hover { transform: none; }
 }
+.usage-hero { display: block; min-height: 0; }
+.usage-date { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+.usage-hero .usage-date h2 { font-family: inherit; font-weight: 700; font-size: 1.15rem; letter-spacing: -.02em; }
+.usage-total { display: block; margin: 8px 0 1px; font: 400 clamp(2.6rem, 6vw, 4.8rem)/1 Georgia, serif; letter-spacing: -.05em; }
+.selected-trend { margin-top: 18px; max-width: 670px; }
+.selected-trend h3 { margin: 0; font-size: .83rem; font-weight: 600; color: #d7e1d0; }
+.selected-trend .week-bars { margin-top: 6px; min-height: 0; }
+.selected-trend .bar-track { background: #f5f9e91a; height: clamp(42px, 8vw, 80px); }
+.selected-trend .bar-fill { background: #a3bca0; }
+.selected-trend .bar-fill.latest { background: var(--lime); }
+.selected-trend .bar-column span { color: #e4ebdf; }
+.device-usage { margin: 14px 0; padding: clamp(14px, 3vw, 24px); }
+.device-usage .device-list small { display: block; margin-top: 4px; }
+.settings-sync-list { padding: 0; display: grid; gap: 9px; }
+.settings-sync-list li { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.settings-sync-list small { color: var(--muted); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -1,10 +1,11 @@
 import { useCallback, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { BarChart3, ChevronLeft, ChevronRight, LockKeyhole, Target, Trophy } from 'lucide-react'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import type { ReactNode } from 'react'
+import { BarChart3, ChevronLeft, ChevronRight, LockKeyhole, Settings, Target, Trophy } from 'lucide-react'
 import { api, message } from './api'
 import { ChallengeSummary } from './challenges'
 import { avatarStyles, durationLabel, formatDay, shiftDay } from './model'
-import type { AvatarStyle, GoalKind, Group, Profile } from './model'
+import type { Appearance, AvatarStyle, GoalKind, Group, Profile } from './model'
 import { prepareScreenshot } from './ocr'
 import { RecapSummary, useSocial } from './social'
 import { Avatar, Empty, Notice, PageHeading, SectionTitle } from './ui'
@@ -38,10 +39,8 @@ export function ProfileControls({ profile, userId, refresh }: { profile: Profile
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
-  return <section className="panel social-panel">
+  return <section className={open ? 'panel social-panel' : 'profile-controls'}>
     <div className="profile-identity">
-      <Avatar name={profile.name} size="large" appearance={profile} />
-      <div><strong>{profile.name}</strong><small>{profile.profile_visible ? 'Visible to signed-in members' : 'Private profile'}</small></div>
       <button className="button secondary" aria-expanded={open} onClick={() => {
         setVisible(profile.profile_visible)
         setAvatar(profile.avatar_style ?? 'initials')
@@ -154,14 +153,15 @@ function PersonalGoals({ today, onChange }: { today: string; onChange: () => voi
 function WeeklyRecaps({ today, groups }: { today: string; groups: Group[] }) {
   const weekday = new Date(today + 'T12:00:00Z').getUTCDay()
   const lastWeek = shiftDay(today, -7 - (weekday + 6) % 7)
-  const [week, setWeek] = useState(lastWeek)
+  const [offset, setOffset] = useState(0)
+  const week = shiftDay(lastWeek, offset * 7)
   const [group, setGroup] = useState('')
   const [status, setStatus] = useState('')
   const [shareError, setShareError] = useState('')
   const [busy, setBusy] = useState(false)
   const load = useCallback(() => api.recap(week), [week])
   const { data, error } = useSocial(load)
-  function changeWeek(offset: number) { setWeek(current => shiftDay(current, offset)); setStatus(''); setShareError('') }
+  function changeWeek(direction: number) { setOffset(current => Math.min(0, current + direction)); setStatus(''); setShareError('') }
   return <section className="panel social-panel">
     <SectionTitle title="Weekly recap"><div className="action-row">
       <button className="icon-button" aria-label="Previous recap week" disabled={busy} onClick={() => changeWeek(-7)}><ChevronLeft size={16} /></button>
@@ -188,46 +188,101 @@ function WeeklyRecaps({ today, groups }: { today: string; groups: Group[] }) {
   </section>
 }
 
-export function ProfileSocial({ groups, userId, today }: {
-  groups: Group[]; userId: string; today: string
-}) {
+export function ProfileGoals({ userId, today }: { userId: string; today: string }) {
   const [version, setVersion] = useState(0)
   return <>
     <div className="dashboard-grid history-grid profile-social-grid">
       <PersonalGoals today={today} onChange={() => setVersion(current => current + 1)} />
       <BadgeGallery userId={userId} version={version} />
-      <WeeklyRecaps today={today} groups={groups} />
-      <ChallengeSummary today={today} />
     </div>
   </>
 }
 
-export function PublicProfile({ profileId }: { profileId: string }) {
+export function ProfileActivity({ groups, today }: { groups: Group[]; today: string }) {
+  return <div className="dashboard-grid history-grid profile-social-grid">
+    <WeeklyRecaps today={today} groups={groups} />
+    <ChallengeSummary today={today} />
+  </div>
+}
+
+export function ProfileHeader({ name, appearance, subtitle, detail, own, children }: {
+  name: string; appearance: Appearance; subtitle: string; detail: string; own?: boolean; children?: ReactNode
+}) {
+  return <header className="profile-header">
+    <Avatar name={name} size="large" appearance={appearance} />
+    <div><h1>{name}</h1><p>{subtitle}</p><small>{detail}</small></div>
+    {own && <div className="profile-header-actions">{children}
+      <Link to="/settings" className="icon-button" aria-label="Settings"><Settings size={20} /></Link></div>}
+  </header>
+}
+
+export function useProfileSection() {
+  const [params] = useSearchParams()
+  const { hash } = useLocation()
+  const tab = params.get('tab')
+  return tab === 'badges' || tab === 'history' ? tab : !tab && (hash.startsWith('#checkin-') || params.has('share')) ? 'history' : 'activity'
+}
+
+export function ProfileSections({ own }: { own?: boolean }) {
+  const active = useProfileSection()
+  const { pathname, search } = useLocation()
+  return <nav className="profile-tabs" aria-label="Profile sections">
+    {(['activity', 'badges', 'history'] as const).map(tab => {
+      const params = new URLSearchParams(search)
+      params.set('tab', tab)
+      params.delete('share')
+      return <Link key={tab} to={`${pathname}?${params}`} aria-current={active === tab ? 'page' : undefined}
+        className={`button ${active === tab ? 'secondary' : 'profile-tab'}`}>{tab === 'activity' ? 'Activity' : tab === 'history' ? 'History' : own ? 'Goals & badges' : 'Badges'}</Link>
+    })}
+  </nav>
+}
+
+export function PublicProfile({ profileId, today }: { profileId: string; today: string }) {
+  const section = useProfileSection()
   const load = useCallback(() => api.viewProfile(profileId), [profileId])
   const { data: profile, error } = useSocial(load)
   if (error) return <Notice error>{error}</Notice>
   if (profile === undefined) return <Notice>Loading profile…</Notice>
-  if (!profile) return <><PageHeading title="Private profile" /><Empty href="/groups" label="Back to Groups">This profile is not shared with signed-in members.</Empty></>
+  if (!profile) return <><PageHeading title="Private profile" /><Empty>This profile is private.</Empty></>
   const total = profile.usage.reduce((sum, day) => sum + day.minutes, 0)
   const max = Math.max(1, ...profile.usage.map(day => day.minutes))
+  const byDay = new Map(profile.usage.map(day => [day.day, day]))
+  const dates = Array.from({ length: 30 }, (_, index) => shiftDay(today, index - 29))
   return <>
-    <PageHeading title={profile.name} action={<Avatar name={profile.name} appearance={profile} size="large" />}>Profile</PageHeading>
-    <div className="dashboard-grid">
-      <section className="panel social-panel">
-        <SectionTitle title="Screen time"><span className="spread-icon"><BarChart3 size={18} /></span></SectionTitle>
+    <ProfileHeader name={profile.name} appearance={profile} subtitle="Public profile"
+      detail={`${profile.usage.length} check-ins in the last 30 days`} />
+    <ProfileSections />
+    {section === 'activity' && <section className="panel social-panel">
+        <SectionTitle title="Check-in activity"><span className="spread-icon"><BarChart3 size={18} /></span></SectionTitle>
         <p className="muted">Last 30 days · {profile.usage.length} check-ins{profile.usage.length > 0 && ` · ${durationLabel(Math.round(total / profile.usage.length))} average`}</p>
-        <ul className="public-usage">{[...profile.usage].reverse().map(day => <li key={day.day}>
-          <span>{formatDay(day.day, { month: 'short', day: 'numeric' })}</span>
-          <progress aria-label={`Screen time on ${formatDay(day.day)}`} max={max} value={day.minutes} />
-          <strong>{durationLabel(day.minutes)}</strong></li>)}</ul>
+        <ul className="public-heatmap" aria-label="Check-in dates in the last 30 days">{dates.map(date => {
+          const day = byDay.get(date)
+          const label = `${formatDay(date)} · ${day ? day.qualifies ? 'On time' : 'Saved late' : 'No check-in'}`
+          return <li key={date} title={label} className={day ? day.qualifies ? 'shade-on-time' : 'shade-saved' : 'shade-empty'}>
+            <span className="sr-only">{label}</span>
+          </li>
+        })}</ul>
+        <SectionTitle title="Last seven days" />
+        <ul className="public-usage">{dates.slice(-7).map(date => {
+          const day = byDay.get(date)
+          return <li key={date}><span>{formatDay(date, { month: 'short', day: 'numeric' })}</span>
+            <progress aria-label={`Screen time on ${formatDay(date)}`} max={max} value={day?.minutes ?? 0} />
+            <strong>{day ? durationLabel(day.minutes) : '—'}</strong></li>
+        })}</ul>
         {profile.usage.length === 0 && <Empty>No recent check-ins.</Empty>}
-      </section>
-      <section className="panel social-panel">
+      </section>}
+    {section === 'badges' && <section className="panel social-panel">
         <SectionTitle title="Achievements"><span className="spread-icon"><Trophy size={18} /></span></SectionTitle>
         {profile.badges.length ? <ul className="achievement-list">{profile.badges.map(badge =>
           <li key={badge.source + '|' + badge.title}><Trophy size={17} /><strong>{badge.title}</strong><small>{badge.source}</small></li>)}</ul>
           : <Empty>No badges earned yet.</Empty>}
-      </section>
-    </div>
+      </section>}
+    {section === 'history' && <section className="panel social-panel">
+      <SectionTitle title="Recent check-ins" />
+      {profile.usage.length ? <ul className="public-history">{profile.usage.map(day => <li key={day.day}>
+        <span>{formatDay(day.day, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+        <strong>{durationLabel(day.minutes)}</strong>
+      </li>)}</ul> : <Empty>No recent check-ins.</Empty>}
+    </section>}
   </>
 }

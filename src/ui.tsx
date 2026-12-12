@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { useReturnLink, withReturn } from './navigation'
 import { ArrowDownRight, ArrowRight, CalendarDays, Check, ChevronLeft, ChevronRight, Flame, Image, Laptop, Leaf, Moon, Plus, Smartphone, Sparkles, Tablet, X } from 'lucide-react'
 import { api, message } from './api'
 import { periodStats } from './metrics'
@@ -89,11 +90,18 @@ export function DayControl({ value, max, change }: { value: string; max: string;
 }
 
 export function WeekChart({ posts, today }: { posts: Post[]; today: string }) {
-  const [range, setRange] = useState(7)
+  const [params, setParams] = useSearchParams()
+  const { pathname, search, state } = useLocation()
+  const range = params.get('range') === '30' ? 30 : 7
+  function setRange(days: number) {
+    const next = new URLSearchParams(params)
+    next.set('range', String(days))
+    setParams(next, { replace: true, state })
+  }
   const { series, average, change, count } = periodStats(posts, today, range)
   const values = series.flatMap(day => day.minutes === null ? [] : [day.minutes])
   const max = Math.max(60, ...values)
-  return <section className="panel week-panel">
+  return <section className="panel week-panel" id="screen-time-trend">
     <SectionTitle title="Screen time trend"><div className="segmented" role="group" aria-label="Screen time range">
       <button aria-pressed={range === 7} onClick={() => setRange(7)}>7 days</button>
       <button aria-pressed={range === 30} onClick={() => setRange(30)}>30 days</button>
@@ -104,7 +112,8 @@ export function WeekChart({ posts, today }: { posts: Post[]; today: string }) {
       {change !== null && <span className="tag quiet trend-change">{change > 0 ? '+' : ''}{change}% vs previous {range} days</span>}
     </div>
     <div className={`week-bars ${range === 30 ? 'month-bars' : ''}`} aria-label={`Screen time over the last ${range} days`}>
-      {series.map(({ day, minutes }, index) => <Link className="bar-column" key={day} to={`/check-in?day=${day}`}
+      {series.map(({ day, minutes }, index) => <Link className="bar-column" key={day}
+        to={withReturn(`/check-in?day=${day}`, pathname + search + '#screen-time-trend')}
         title={`${formatDay(day)} · ${minutes === null ? 'No check-in' : durationLabel(minutes)}`}
         aria-label={`${formatDay(day)}, ${minutes === null ? 'no check-in' : durationLabel(minutes)}`}>
         <div className="bar-track">{minutes !== null && <div className={`bar-fill ${day === today ? 'latest' : ''}`}
@@ -157,6 +166,8 @@ export function Screenshot({ path, label, inline = false }: { path: string; labe
 }
 
 export function PostCard({ post, own = false }: { post: Post; own?: boolean }) {
+  const { pathname, search } = useLocation()
+  const origin = pathname + search + (pathname === '/profile' ? `#checkin-${post.id}` : '')
   return <article className="panel post-card">
     <header className="post-head">
       <div className="person"><Avatar name={post.author} /><div><strong>{post.author}</strong><small>{formatDay(post.day, { month: 'short', day: 'numeric', year: 'numeric' })}</small></div></div>
@@ -165,7 +176,7 @@ export function PostCard({ post, own = false }: { post: Post; own?: boolean }) {
     <CheckinDevices entries={post.entries} />
     {own && <footer className="post-footer">
       <span className="tag quiet">{post.qualifies ? <><Flame size={14} /> Streak counted</> : <><Check size={14} /> Saved in history</>}</span>
-      <Link className="text-link" to={`/check-in?day=${post.day}`}>View check-in <ArrowRight size={15} /></Link>
+      <Link className="text-link" to={withReturn(`/check-in?day=${post.day}`, origin)}>View check-in <ArrowRight size={15} /></Link>
     </footer>}
   </article>
 }
@@ -180,5 +191,6 @@ export function CheckinDevices({ entries }: { entries: Post['entries'] }) {
 }
 
 export function CheckinButton({ day, children = 'Check in' }: { day: string; children?: ReactNode }) {
-  return <Link className="button primary" to={`/check-in?day=${day}`}><Plus size={18} />{children}</Link>
+  const checkin = useReturnLink(`/check-in?day=${day}`)
+  return <Link className="button primary" to={checkin}><Plus size={18} />{children}</Link>
 }

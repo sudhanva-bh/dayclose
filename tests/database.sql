@@ -146,4 +146,98 @@ begin
 end;
 $$;
 
+do $$
+declare
+  owner uuid := '10000000-0000-0000-0000-000000000001';
+  peer uuid := '10000000-0000-0000-0000-000000000002';
+  outsider uuid := '10000000-0000-0000-0000-000000000003';
+  today date := (now() at time zone 'UTC')::date;
+  team uuid;
+  another_team uuid;
+  invite uuid;
+  long_id uuid := gen_random_uuid();
+  reply_id uuid := gen_random_uuid();
+  original_id bigint;
+  posted_id uuid;
+  device_installation uuid := gen_random_uuid();
+  push_id bigint;
+  push_access text;
+  progress jsonb;
+begin
+  perform set_config('request.jwt.claim.sub',owner::text,true);
+  perform public.save_settings('Parity owner','UTC','{"phone":"Fixture Android"}');
+  team := public.create_group('Context fixture');
+  another_team := public.create_group('Other context fixture');
+  invite := public.create_invite(team);
+  perform set_config('request.jwt.claim.sub',peer::text,true);
+  perform public.accept_invite(invite);
+  perform public.register_mobile_push(device_installation,'local-fixture-token-context-only',array['chat']);
+
+  perform set_config('request.jwt.claim.sub',owner::text,true);
+  perform public.send_group_message(team,'Website fixture message',gen_random_uuid());
+  select id into original_id from dayclose.messages where group_id=team and body='Website fixture message';
+  select id, chat_access into push_id, push_access from public.claim_mobile_push_delivery()
+    where event_key='message:' || original_id and token='local-fixture-token-context-only';
+  if push_id is null or public.get_mobile_chat_preview(push_id,push_access)->>'message' is distinct from 'Website fixture message' then
+    raise exception 'Website message did not queue an Android message preview';
+  end if;
+  if public.get_mobile_chat_preview(push_id,repeat('0',64)) is not null then raise exception 'Push preview accepted a wrong capability'; end if;
+  if not public.reply_mobile_chat(push_id,push_access,'Android inline fixture reply') then raise exception 'Inline reply failed'; end if;
+  if not public.reply_mobile_chat(push_id,push_access,'Android inline fixture reply') then raise exception 'Inline retry failed'; end if;
+  if exists(select 1 from jsonb_array_elements(public.get_group_chat(team)) item
+    where item->>'body'='Android inline fixture reply' and item->'reply'->>'id' is distinct from original_id::text) then raise exception 'Inline reply context missing'; end if;
+  if (select count(*) from dayclose.messages where group_id=team and body='Android inline fixture reply') <> 1 then
+    raise exception 'Inline reply leaked or duplicated';
+  end if;
+  update dayclose.mobile_push_queue set chat_access_until=now()-interval '1 second' where id=push_id;
+  if public.get_mobile_chat_preview(push_id,push_access) is not null or public.reply_mobile_chat(push_id,push_access,'Expired reply') then
+    raise exception 'Expired push capability remained valid';
+  end if;
+
+  perform public.send_group_reply(team,'Web fixture reply',reply_id,original_id);
+  perform public.send_group_reply(team,'Web fixture reply',reply_id,original_id);
+  if (select count(*) from dayclose.messages where group_id=team and client_id=reply_id) <> 1 then raise exception 'Web reply duplicated'; end if;
+  begin
+    perform public.send_group_reply(another_team,'Wrong group',gen_random_uuid(),original_id);
+    raise exception 'Cross-group reply succeeded';
+  exception when raise_exception then
+    if sqlerrm <> 'The message you are replying to is no longer available' then raise; end if;
+  end;
+
+  insert into dayclose.checkins(owner_id,day,timezone,published_at) values(owner,today,'UTC',now())
+    on conflict(owner_id,day) do update set published_at=excluded.published_at returning id into posted_id;
+  perform public.share_checkin_to_group(posted_id,team);
+  select id into original_id from dayclose.messages where group_id=team and checkin_id=posted_id;
+  select id, chat_access into push_id, push_access from public.claim_mobile_push_delivery()
+    where event_key='message:' || original_id and token='local-fixture-token-context-only';
+  if push_id is null or public.get_mobile_chat_preview(push_id,push_access)->>'message' is distinct from 'Shared an accomplishment' then
+    raise exception 'Shared accomplishment did not queue an Android preview';
+  end if;
+
+  perform public.start_personal_challenge(long_id,'Long fixture','Test grace and missing days',today,today+119,100,15);
+  if public.start_personal_challenge(long_id,'Long fixture','Test grace and missing days',today,today+119,100,15) <> long_id then
+    raise exception 'Challenge retry changed its identifier';
+  end if;
+  insert into dayclose.android_screen_time(owner_id,report_day,minutes,is_final,estimated,observed_at,slot) values
+    (owner,today,145,true,false,now(),'phone'),
+    (owner,today+1,120,true,false,now(),'phone'),
+    (owner,today+2,5,false,false,now(),'phone');
+  insert into dayclose.checkin_scores values(owner,today,100,now(),true) on conflict(owner_id,report_day) do update set minutes=100;
+  progress := public.challenge_details(long_id);
+  if progress->>'days_logged' <> '2' or progress->>'days_met' <> '1' or progress->>'days_over' <> '1'
+    or progress->>'grace_days' <> '15' or progress->>'status' <> 'active'
+    or (progress->'days'->0->>'minutes')::integer <> 100 then raise exception 'Long challenge scoring mismatch'; end if;
+  perform public.enable_android_screen_time(repeat('9',64),today,gen_random_uuid(),'phone');
+  if (public.get_device_screen_time(today)->'phone'->>'connected')::boolean is not true then raise exception 'Device connection status missing'; end if;
+
+  perform set_config('request.jwt.claim.sub',outsider::text,true);
+  begin
+    perform public.challenge_details(long_id);
+    raise exception 'Private challenge exposed';
+  exception when raise_exception then
+    if sqlerrm <> 'Challenge not found' then raise; end if;
+  end;
+end;
+$$;
+
 rollback;

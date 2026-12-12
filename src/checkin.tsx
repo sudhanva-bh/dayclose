@@ -3,9 +3,11 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, CalendarDays, Check, Clock3, ImagePlus, LockKeyhole, ScanLine, Trash2 } from 'lucide-react'
 import { api, message } from './api'
 import { dateHintMatches, detectedReportDay, durationLabel, formatDay, slotLabels, slots } from './model'
-import type { Draft, EntryInput, Group, Slot, Workspace } from './model'
+import type { DeviceTotals, Draft, EntryInput, Group, Slot, Workspace } from './model'
 import { prepareScreenshot, recognizeLocal } from './ocr'
+import { returnDestination, withReturn } from './navigation'
 import { DayControl, DeviceIcon, Notice, PageHeading, PostCard, Screenshot, SectionTitle } from './ui'
+import { useDeviceTotals } from './sync'
 
 type DeviceDraft = {
   path?: string
@@ -45,10 +47,15 @@ export function Checkin({ day, today, workspace, refresh }: {
   day: string; today: string; workspace: Workspace; refresh: () => Promise<void>
 }) {
   const navigate = useNavigate()
-  const groupId = new URLSearchParams(useLocation().search).get('group')
+  const { search } = useLocation()
+  const groupId = new URLSearchParams(search).get('group')
   const group = workspace.groups.find(item => item.id === groupId)
+  const origin = returnDestination(search)
+  const back = origin ?? (group ? { to: chatUrl(group), label: group.name } : { to: '/', label: 'Today' })
+  const datedUrl = (date: string) => origin ? withReturn(checkinUrl(date, group), origin.to) : checkinUrl(date, group)
   const [draft, setDraft] = useState<Draft>()
   const [error, setError] = useState('')
+  const { data: totals } = useDeviceTotals(today)
   useEffect(() => {
     let active = true
     api.openCheckin(day).then(result => { if (active) setDraft(result) })
@@ -57,19 +64,20 @@ export function Checkin({ day, today, workspace, refresh }: {
   }, [day])
 
   return <>
-    <Link className="text-link back-link" to={group ? chatUrl(group) : '/'}><ArrowLeft size={16} /> {group ? `Back to ${group.name}` : 'Back to Today'}</Link>
+    <Link className="text-link back-link" to={back.to} replace><ArrowLeft size={16} /> Back to {back.label}</Link>
     <PageHeading title={draft?.published_at ? 'Saved check-in' : 'Daily check-in'}
-      action={<DayControl value={day} max={today} change={value => navigate(checkinUrl(value, group))} />}>
-      {draft?.published_at ? 'This check-in is locked.' : 'Upload each device’s daily screenshot and review the times before saving.'}
+      action={<DayControl value={day} max={today} change={value => navigate(datedUrl(value), { replace: true })} />}>
+      {draft?.published_at ? 'This check-in is locked.' : 'Upload your device screenshots and review the totals before saving.'}
     </PageHeading>
     {error ? <Notice error>{error}</Notice> : draft
-      ? draft.published_at ? <LockedCheckin draft={draft} group={group} refresh={refresh} />
-        : <Editor draft={draft} group={group} today={today} workspace={workspace} refresh={refresh} />
+      ? draft.published_at ? <LockedCheckin draft={draft} group={group} back={origin?.to} refresh={refresh} />
+        : <Editor key={draft.id} draft={draft} group={group} back={origin?.to} datedUrl={datedUrl} today={today}
+          totals={totals} workspace={workspace} refresh={refresh} />
       : <Notice>Opening your check-in…</Notice>}
   </>
 }
 
-function LockedCheckin({ draft, group, refresh }: { draft: Draft; group?: Group; refresh: () => Promise<void> }) {
+function LockedCheckin({ draft, group, back, refresh }: { draft: Draft; group?: Group; back?: string; refresh: () => Promise<void> }) {
   const navigate = useNavigate()
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -86,14 +94,14 @@ function LockedCheckin({ draft, group, refresh }: { draft: Draft; group?: Group;
             try {
               await api.shareCheckinToGroup(draft.id, group.id)
               await refresh()
-              navigate(chatUrl(group))
+              navigate(back ?? chatUrl(group), { replace: true })
             } catch (error) {
               setError(message(error))
             } finally {
               setBusy(false)
             }
           }}>{busy ? 'Sharing…' : `Share with ${group.name}`}</button></>)}
-      <Link className="text-link" to="/profile">Manage sharing on your profile <ArrowRight size={16} /></Link>
+      <Link className="text-link" to={`/profile?share=${draft.id}#checkin-${draft.id}`}>Manage sharing on your profile <ArrowRight size={16} /></Link>
       <div className="delete-zone">{confirm ? <>
         <p>Delete this check-in and its screenshots? The date will stay locked, and accepted challenges keep the recorded total.</p>
         <button className="button danger" disabled={busy} onClick={async () => {
@@ -115,8 +123,10 @@ function LockedCheckin({ draft, group, refresh }: { draft: Draft; group?: Group;
   </div>
 }
 
-function Editor({ draft, group, today, workspace, refresh }: {
-  draft: Draft; group?: Group; today: string; workspace: Workspace; refresh: () => Promise<void>
+function Editor({ draft, group, back, datedUrl, today, totals, workspace, refresh }: {
+  draft: Draft; group?: Group; back?: string; datedUrl: (day: string) => string
+  today: string; workspace: Workspace; refresh: () => Promise<void>
+  totals?: DeviceTotals
 }) {
   const navigate = useNavigate()
   const location = useLocation()
@@ -143,11 +153,13 @@ function Editor({ draft, group, today, workspace, refresh }: {
 
   const enabled = slots.filter(slot => workspace.devices[slot] || devices[slot].path)
   const editing = devices[active]
+  const synced = totals?.[active]
   const deviceName = workspace.devices[active] ?? draft.entries.find(item => item.slot === active)?.device_name
   const attached = enabled.filter(slot => devices[slot].path)
   const total = attached.reduce((sum, slot) => sum + (deviceMinutes(devices[slot].minutes) ?? 0), 0)
   const uploading = enabled.some(slot => devices[slot].uploading)
-  const ready = attached.length > 0 && attached.every(slot => deviceMinutes(devices[slot].minutes) !== null)
+  const ready = attached.length > 0 && attached.every(slot => deviceMinutes(devices[slot].minutes) !== null
+    && (!devices[slot].dateHint || devices[slot].keepDate || dateHintMatches(devices[slot].dateHint!, draft.day)))
   const mismatch = Boolean(editing.dateHint && !dateHintMatches(editing.dateHint, draft.day))
   const detectedDay = mismatch && editing.dateHint ? detectedReportDay(editing.dateHint, today) : null
 
@@ -201,8 +213,10 @@ function Editor({ draft, group, today, workspace, refresh }: {
       })) satisfies EntryInput[]
       const unused = await (destination ? api.publishCheckin(draft, entries, destination.id) : api.saveCheckin(draft, entries))
       await Promise.all([api.removeFiles(unused), refresh()])
-      if (destination) navigate(chatUrl(destination))
-      else navigate('/profile', { state: { status: 'Check-in saved to your profile.' } })
+      if (destination) navigate(back ?? chatUrl(destination), { replace: true })
+      else navigate(back?.startsWith('/groups') ? back : `/profile#checkin-${draft.id}`, {
+        replace: true, state: { status: 'Check-in saved to your profile.' },
+      })
     } catch (error) {
       setError(message(error))
     } finally {
@@ -226,7 +240,7 @@ function Editor({ draft, group, today, workspace, refresh }: {
       await api.upload(nextPath, blob)
       if (!alive.current) return
       if (!draft.entries.some(entry => entry.object_key === path)) await api.removeFiles([path])
-      if (alive.current) navigate(checkinUrl(day, group), {
+      if (alive.current) navigate(datedUrl(day), {
         state: { moved: { draftId: target.id, slot, path: nextPath, minutes, dateHint } satisfies MovedScreenshot },
       })
     } catch (error) {
@@ -252,13 +266,15 @@ function Editor({ draft, group, today, workspace, refresh }: {
 
   return <div className="checkin-layout">
     <section className="panel checkin-panel">
-      <SectionTitle title="Device screenshots"><span className="tag quiet">{attached.length} of {enabled.length} attached</span></SectionTitle>
+      <SectionTitle title="Device screenshots">
+        <span className="tag quiet">{attached.length} of {enabled.length} attached</span></SectionTitle>
       <div role="group" aria-label="Choose device" className="device-tabs">{enabled.map(slot =>
         <button key={slot} className={active === slot ? 'selected' : ''} aria-pressed={active === slot} disabled={moving} onClick={() => setActive(slot)}>
           <DeviceIcon slot={slot} size={18} /> {slotLabels[slot]} {devices[slot].path && <Check size={15} />}
         </button>
       )}</div>
-      <div className="device-heading"><h3>{deviceName}</h3>{active === 'phone' && <span className="tag quiet">Primary</span>}</div>
+      <div className="device-heading"><h3>{deviceName}</h3>{active === 'phone' && <span className="tag quiet">Primary</span>}
+        {synced?.connected && <span className="tag quiet">Connected to Android sync</span>}</div>
       <div className="upload-area">
         {editing.path && <Screenshot key={editing.path} path={editing.path} label={`${deviceName} screenshot`} inline />}
         <div className="upload-copy">

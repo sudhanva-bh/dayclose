@@ -1,3 +1,11 @@
+@font-face {
+  font-family: Inter;
+  src: url('./fonts/Inter.woff') format('woff');
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 :root {
   font-family: Inter, "Segoe UI", system-ui, sans-serif;
   color: #222921;
@@ -266,7 +274,7 @@ input[type=checkbox] { accent-color: var(--green); width: 16px; height: 16px; }
   .sidebar { height: 63px; z-index: 3; flex-direction: row; align-items: center; border-right: 0; border-bottom: 1px solid var(--line); padding: 9px 17px; }
   .sidebar .brand { margin: 0; align-self: center; }
   .sidebar nav {
-    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; position: fixed; bottom: 0; left: 0; right: 0;
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; position: fixed; bottom: 0; left: 0; right: 0;
     margin: 0; padding: 5px 3px calc(5px + env(safe-area-inset-bottom)); background: #fcfbf6; border-top: 1px solid var(--line);
   }
   .sidebar nav a { flex-direction: column; gap: 3px; padding: 6px 2px; font-size: .66rem; white-space: nowrap; }

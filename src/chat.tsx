@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { Bell, ChevronDown, Plus, Send, Swords, Trophy } from 'lucide-react'
+import { Link, useLocation } from 'react-router-dom'
+import { Bell, ChevronDown, Plus, Reply, Send, Swords, Trophy, X } from 'lucide-react'
 import { api, message } from './api'
 import { durationLabel, formatDay, postTotal, shiftDay } from './model'
 import type { ChatMessage, Duel, Member, Post } from './model'
 import { PokeNote, RecapSummary } from './social'
 import { ActionDialog, Avatar, CheckinDevices, Empty, Notice } from './ui'
+import { useReturnLink, withReturn } from './navigation'
 
 const pageSize = 50
 const refreshMs = 4_000
@@ -22,16 +23,21 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
   const [sendError, setSendError] = useState('')
   const [newMessages, setNewMessages] = useState(false)
   const [body, setBody] = useState('')
+  const [reply, setReply] = useState<NonNullable<ChatMessage['reply']>>()
   const [sending, setSending] = useState(false)
   const [version, setVersion] = useState(0)
   const [action, setAction] = useState<ChatAction>()
+  const { pathname, search } = useLocation()
   const others = members.filter(member => member.id !== userId)
   const list = useRef<HTMLDivElement>(null)
+  const composer = useRef<HTMLTextAreaElement>(null)
   const menu = useRef<HTMLDetailsElement>(null)
   const menuTrigger = useRef<HTMLElement>(null)
   const follow = useRef(true)
   const latestSeen = useRef<number>(null)
-  const pending = useRef<{ text: string; id: string }>(null)
+  const pending = useRef<{ text: string; id: string; replyTo?: number }>(null)
+  const focusMessage = new URLSearchParams(search).get('message')
+  const focusedMessage = useRef<string>(null)
 
   useEffect(() => {
     let active = true
@@ -63,16 +69,29 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
     const interval = window.setInterval(() => void load(), refreshMs)
     const visibility = () => void load()
     document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('focus', visibility)
     return () => {
       active = false
       window.clearInterval(interval)
       document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('focus', visibility)
     }
   }, [groupId, before, version])
 
   useLayoutEffect(() => {
     if (messages && list.current && follow.current) list.current.scrollTop = list.current.scrollHeight
   }, [messages])
+
+  useEffect(() => {
+    if (focusMessage && focusedMessage.current !== focusMessage && messages?.some(item => String(item.id) === focusMessage)) {
+      const target = document.getElementById(`message-${focusMessage}`)
+      if (target) {
+        focusedMessage.current = focusMessage
+        follow.current = false
+        target.scrollIntoView({ block: 'nearest' })
+      }
+    }
+  }, [focusMessage, messages])
 
   useEffect(() => {
     const dismiss = (event: PointerEvent) => {
@@ -93,14 +112,17 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
   async function send() {
     const text = body.trim()
     if (!text || sending) return
-    const id = pending.current?.text === text ? pending.current.id : crypto.randomUUID()
-    pending.current = { text, id }
+    const replyTo = reply?.id
+    const id = pending.current?.text === text && pending.current.replyTo === replyTo ? pending.current.id : crypto.randomUUID()
+    pending.current = { text, id, replyTo }
     setSending(true)
     setSendError('')
     try {
-      await api.sendMessage(groupId, text, id)
+      if (replyTo !== undefined) await api.sendReply(groupId, text, id, replyTo)
+      else await api.sendMessage(groupId, text, id)
       pending.current = null
       setBody('')
+      setReply(undefined)
       showLatest()
     } catch (error) {
       setSendError(message(error))
@@ -140,12 +162,20 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
     {loadError ? <Notice error>{loadError}</Notice> : !messages ? <Notice>Loading messages…</Notice> :
       messages.length === 0 ? <Empty>{before ? 'No earlier messages.' : 'No messages yet. Say hello or share a check-in from your profile.'}</Empty> :
         <div className="chat-messages">
-          {messages.map(item => <div className={`chat-message ${item.accomplishment ? 'accomplishment-message' : ''} ${item.sender_id === userId ? 'own-message' : ''}`} key={item.id}>
-            <Link className="chat-avatar-link" to={`/profile/${item.sender_id}`} aria-label={`View ${item.author}’s profile`}>
+          {messages.map(item => <div className={`chat-message ${item.accomplishment ? 'accomplishment-message' : ''} ${item.sender_id === userId ? 'own-message' : ''}`}
+            id={`message-${item.id}`} tabIndex={-1} key={item.id}>
+            <Link className="chat-avatar-link" to={withReturn(`/profile/${item.sender_id}`, pathname + search)} aria-label={`View ${item.author}’s profile`}>
               <Avatar name={item.author} appearance={item} />
             </Link>
             <div className="chat-content">
-              <div className="chat-byline"><Link to={`/profile/${item.sender_id}`}><strong>{item.author}</strong></Link><time dateTime={item.created_at}>{messageTime.format(new Date(item.created_at))}</time></div>
+              <div className="chat-byline"><Link to={withReturn(`/profile/${item.sender_id}`, pathname + search)}><strong>{item.author}</strong></Link><time dateTime={item.created_at}>{messageTime.format(new Date(item.created_at))}</time>
+                {(!item.activity && item.body || item.accomplishment) && <button type="button" className="text-link chat-reply-action"
+                  aria-label={`Reply to ${item.author}’s message`} onClick={() => {
+                    setReply({ id: item.id, author: item.author, preview: item.accomplishment ? 'Shared an accomplishment' : item.body!.slice(0, 160) })
+                    composer.current?.focus()
+                  }}><Reply size={14} /></button>}
+              </div>
+              {item.reply && <blockquote className="chat-quote"><strong>{item.reply.author}</strong><p>{item.reply.preview}</p></blockquote>}
               {item.accomplishment ? <SharedCheckin post={item.accomplishment} />
                 : item.activity?.kind === 'poke' ? <PokeNote day={item.activity.day} targetId={item.activity.target_id} name={item.activity.target_name} viewer={userId} groupId={groupId} />
                 : item.activity?.kind === 'group_challenge' ? <div className="chat-event"><Trophy size={16} /><div>
@@ -169,6 +199,10 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
         showLatest()
       }}>Jump to new messages <ChevronDown size={15} /></button>}
       {sendError && <Notice error>{sendError}</Notice>}
+      {reply && <div className="chat-reply-draft">
+        <blockquote className="chat-quote"><strong>Replying to {reply.author}</strong><p>{reply.preview}</p></blockquote>
+        <button type="button" className="icon-button" aria-label="Cancel reply" disabled={sending} onClick={() => setReply(undefined)}><X size={17} /></button>
+      </div>}
       <form className="chat-composer" onSubmit={event => { event.preventDefault(); void send() }}>
         {others.length > 0 && <details className="chat-actions" ref={menu} onKeyDown={event => {
           if (event.key === 'Escape' && menu.current?.open) {
@@ -182,7 +216,7 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
             <button type="button" onClick={() => openAction('duel')}><Swords size={16} /> Start duel</button>
           </div>
         </details>}
-        <textarea rows={1} maxLength={1000} aria-label="Message" placeholder="Write a message…" value={body} disabled={sending}
+        <textarea ref={composer} rows={1} maxLength={1000} aria-label="Message" placeholder="Write a message…" value={body} disabled={sending}
           onChange={event => setBody(event.target.value)}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -247,6 +281,7 @@ function ChatActionDialog({ action, groupId, today, members, onClose, onSent }: 
 }
 
 function DuelNote({ duel, userId, today, onRespond }: { duel: Duel; userId: string; today: string; onRespond: () => void }) {
+  const checkin = useReturnLink(`/check-in?day=${duel.start_day}`)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const label = { pending: 'Invitation', accepted: 'Accepted', completed: 'Duel completed', declined: 'Declined', expired: 'Expired' }
@@ -266,7 +301,7 @@ function DuelNote({ duel, userId, today, onRespond }: { duel: Duel; userId: stri
     <p>{duel.creator} and {duel.participant} · {formatDay(duel.start_day)}
       {duel.end_day !== duel.start_day && ` – ${formatDay(duel.end_day)}`}</p>
     {duel.status === 'accepted' && <p className="muted">{Number(duel.creator_done) + Number(duel.participant_done)}/2 checked in
-      {canLog && duel.start_day <= today && <> · <Link className="text-link" to={`/check-in?day=${duel.start_day}`}>Open duel check-in</Link></>}</p>}
+      {canLog && duel.start_day <= today && <> · <Link className="text-link" to={checkin}>Open duel check-in</Link></>}</p>}
     {duel.status === 'pending' && duel.participant_id === userId && <div className="action-row">
       <button className="button primary" disabled={busy} onClick={() => void respond(true)}>Accept duel</button>
       <button className="button secondary" disabled={busy} onClick={() => void respond(false)}>Decline duel</button>

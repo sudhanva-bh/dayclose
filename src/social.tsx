@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useReturnLink } from './navigation'
 import { BarChart3, Bell, Trophy } from 'lucide-react'
 import { api, message } from './api'
 import { durationLabel, formatDay } from './model'
@@ -28,10 +29,15 @@ export function useSocial<T>(load: () => Promise<T>, interval = 0) {
       }
     }
     void fetchData()
-    const timer = interval ? window.setInterval(() => void fetchData(), interval) : undefined
+    const revalidate = () => { if (!document.hidden) void fetchData() }
+    const timer = interval ? window.setInterval(revalidate, interval) : undefined
+    window.addEventListener('focus', revalidate)
+    document.addEventListener('visibilitychange', revalidate)
     return () => {
       active = false
       if (timer !== undefined) window.clearInterval(timer)
+      window.removeEventListener('focus', revalidate)
+      document.removeEventListener('visibilitychange', revalidate)
     }
   }, [load, version, interval])
   return { data, error, reload: () => setVersion(value => value + 1) }
@@ -83,9 +89,10 @@ export function PokeNote({ day, targetId, name, viewer, groupId }: {
   day: string; targetId: string; name: string; viewer: string; groupId: string
 }) {
   const forYou = targetId === viewer
+  const checkin = useReturnLink(`/check-in?day=${day}&group=${groupId}`)
   return <div className="chat-event"><Bell size={16} /><div>
     <strong>{forYou ? 'Check-in requested from you' : `Check-in requested from ${name}`}</strong>
     <p className="muted">{formatDay(day)}</p>
-    {forYou && <Link className="text-link" to={`/check-in?day=${day}&group=${groupId}`}>Share check-in</Link>}
+    {forYou && <Link className="text-link" to={checkin}>Share check-in</Link>}
   </div></div>
 }

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { withReturn } from './navigation'
 import { Award, CalendarDays, ChevronLeft, ChevronRight, Flame, LockKeyhole, Sparkles, Trophy, Zap } from 'lucide-react'
 import { calendarDays, checkinProgress, periodStats, shiftMonth } from './metrics'
 import { durationLabel, formatDay, postTotal, slotLabels } from './model'
@@ -12,27 +12,38 @@ const timeLegend = [['empty', 'No check-in'], ['low', 'Under 2h'], ['moderate', 
 
 export function Heatmap({ posts, today }: { posts: Post[]; today: string }) {
   const thisMonth = today.slice(0, 7) + '-01'
-  const [month, setMonth] = useState(thisMonth)
-  const [mode, setMode] = useState<'habit' | 'time'>('habit')
+  const [search, setSearch] = useSearchParams()
+  const location = useLocation()
+  const selectedMonth = search.get('month')
+  const month = selectedMonth && /^\d{4}-(0[1-9]|1[0-2])-01$/.test(selectedMonth)
+    && selectedMonth >= '0001-01-01' && selectedMonth <= thisMonth ? selectedMonth : thisMonth
+  const mode = search.get('metric') === 'time' ? 'time' : 'habit'
+  function updateView(key: string, value: string) {
+    setSearch(current => {
+      const next = new URLSearchParams(current)
+      next.set(key, value)
+      return next
+    }, { replace: true, state: location.state })
+  }
   const postByDay = new Map(posts.map(post => [post.day, post]))
   const days = calendarDays(month)
   const recorded = days.filter(day => day && postByDay.has(day)).length
   const available = days.filter(day => day && day <= today).length
   const legend = mode === 'habit' ? habitLegend : timeLegend
 
-  return <section className="panel heatmap-panel">
+  return <section className="panel heatmap-panel" id="activity-heatmap">
     <SectionTitle title="Activity heatmap"><span className="spread-icon"><CalendarDays size={18} /></span></SectionTitle>
     <div className="heatmap-toolbar">
       <div className="heatmap-month">
         <button className="icon-button" aria-label="Previous month" disabled={month <= '0001-01-01'}
-          onClick={() => setMonth(shiftMonth(month, -1))}><ChevronLeft size={16} /></button>
+          onClick={() => updateView('month', shiftMonth(month, -1))}><ChevronLeft size={16} /></button>
         <strong>{formatDay(month, { month: 'long', year: 'numeric' })}</strong>
         <button className="icon-button" aria-label="Next month" disabled={month >= thisMonth}
-          onClick={() => setMonth(shiftMonth(month, 1))}><ChevronRight size={16} /></button>
+          onClick={() => updateView('month', shiftMonth(month, 1))}><ChevronRight size={16} /></button>
       </div>
       <div className="segmented" role="group" aria-label="Heatmap metric">
-        <button aria-pressed={mode === 'habit'} onClick={() => setMode('habit')}>Check-ins</button>
-        <button aria-pressed={mode === 'time'} onClick={() => setMode('time')}>Screen time</button>
+        <button aria-pressed={mode === 'habit'} onClick={() => updateView('metric', 'habit')}>Check-ins</button>
+        <button aria-pressed={mode === 'time'} onClick={() => updateView('metric', 'time')}>Screen time</button>
       </div>
     </div>
     <div className="heatmap-grid">
@@ -46,7 +57,7 @@ export function Heatmap({ posts, today }: { posts: Post[]; today: string }) {
         const shade = !post ? 'empty' : mode === 'habit' ? post.qualifies ? 'on-time' : 'saved'
           : total < 120 ? 'low' : total < 240 ? 'moderate' : total < 480 ? 'high' : 'highest'
         return <Link key={day} className={`heatmap-day shade-${shade} ${day === today ? 'heatmap-today' : ''}`}
-          to={`/check-in?day=${day}`} title={`${formatDay(day)} · ${label}`}
+          to={withReturn(`/check-in?day=${day}`, location.pathname + location.search + '#activity-heatmap')} title={`${formatDay(day)} · ${label}`}
           aria-label={`${formatDay(day)}, ${label}`} aria-current={day === today ? 'date' : undefined}>{Number(day.slice(-2))}</Link>
       })}
     </div>

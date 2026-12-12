@@ -17,13 +17,17 @@ export type WeeklyRecap = {
   kind: 'recap'; week_start: string; days: number; previous_days: number; average: number | null; previous_average: number | null
 }
 export type Poke = { kind: 'poke'; target_id: string; target_name: string; day: string }
-export type ChallengeInput = { title: string; description: string; start: string; end: string; cap: number }
+export type ChallengeInput = { title: string; description: string; start: string; end: string; cap: number; grace: number }
+export type DeviceTotal = { minutes: number | null; is_final: boolean | null; estimated: boolean | null; connected: boolean }
+export type DeviceTotals = Partial<Record<Slot, DeviceTotal>>
 export type GroupChallengeMode = 'combined' | 'per_member'
 export type Challenge = {
   id: string; title: string; description: string; start_day: string; end_day: string; deadline: string; daily_cap: number
-  days_logged: number; days_met: number; status: 'active' | 'completed' | 'missed' | 'incomplete'
+  days_logged: number; days_met: number; days_over: number; grace_days: number; flexible_rules: boolean
+  report_today: string; status: 'active' | 'completed' | 'missed' | 'incomplete'
 }
 export type GroupChallenge = Challenge & { mode: GroupChallengeMode; participant_count: number }
+export type ChallengeDetails = (Challenge | GroupChallenge) & { days: { day: string; minutes: number; met: boolean }[] }
 export type Duel = {
   kind: 'duel'; id: string; creator_id: string; participant_id: string; creator: string; participant: string
   start_day: string; end_day: string; creator_done: boolean; participant_done: boolean
@@ -53,6 +57,7 @@ export type ChatMessage = Appearance & {
   body: string | null
   created_at: string
   accomplishment: Post | null
+  reply?: { id: number; author: string; preview: string } | null
   activity?: Poke | WeeklyRecap | Duel | { kind: 'group_challenge'; title: string } | null
 }
 export type Workspace = { profile: Profile | null; devices: Devices; groups: Group[]; posts: ProfilePost[]; storage_bytes: number }
