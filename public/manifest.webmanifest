@@ -1,0 +1,31 @@
+{
+  "id": "/",
+  "name": "Dayclose",
+  "short_name": "Dayclose",
+  "description": "A private daily screen-time check-in with friends.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#f7f5ef",
+  "background_color": "#f7f6f0",
+  "icons": [
+    {
+      "src": "/icons/dayclose-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/dayclose-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/dayclose-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

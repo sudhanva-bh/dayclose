@@ -266,6 +266,18 @@ declare
   original_id bigint;
   posted_id uuid;
   device_installation uuid := gen_random_uuid();
+  web_installation uuid := gen_random_uuid();
+  web_sub jsonb := jsonb_build_object(
+    'endpoint','https://web.push.apple.com/QFixturesEndpointForDaycloseTestingOnly123456',
+    'keys',jsonb_build_object(
+      'p256dh','BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM',
+      'auth','tBHItJI5svbpez7KI4CCXg'
+    )
+  );
+  web_transport text;
+  web_payload jsonb;
+  web_push_id bigint;
+  web_push_access text;
   push_id bigint;
   push_access text;
   progress jsonb;
@@ -278,15 +290,51 @@ begin
   perform set_config('request.jwt.claim.sub',peer::text,true);
   perform public.accept_invite(invite);
   perform public.register_mobile_push(device_installation,'local-fixture-token-context-only',array['chat']);
+  perform public.register_web_push(web_installation,web_sub,array['chat','checkin']);
+
+  begin
+    perform public.register_web_push(gen_random_uuid(),jsonb_build_object('endpoint','http://insecure.example/push','keys',web_sub->'keys'),array['chat']);
+    raise exception 'Insecure Web Push endpoint accepted';
+  exception when raise_exception then
+    if sqlerrm <> 'Invalid notification registration' then raise; end if;
+  end;
 
   perform set_config('request.jwt.claim.sub',owner::text,true);
   perform public.send_group_message(team,'Website fixture message',gen_random_uuid());
   select id into original_id from dayclose.messages where group_id=team and body='Website fixture message';
-  select id, chat_access into push_id, push_access from public.claim_mobile_push_delivery()
-    where event_key='message:' || original_id and token='local-fixture-token-context-only';
+  with claimed as materialized (
+    select id, chat_access, token, event_key, transport, subscription
+    from public.claim_mobile_push_delivery()
+  )
+  select
+    max(case when token='local-fixture-token-context-only' then id end),
+    max(case when token='local-fixture-token-context-only' then chat_access end),
+    max(case when token=web_sub->>'endpoint' then id end),
+    max(case when token=web_sub->>'endpoint' then chat_access end),
+    max(case when token=web_sub->>'endpoint' then transport end),
+    (array_agg(subscription) filter (where token=web_sub->>'endpoint'))[1]
+  into push_id, push_access, web_push_id, web_push_access, web_transport, web_payload
+  from claimed
+  where event_key='message:' || original_id;
   if push_id is null or public.get_mobile_chat_preview(push_id,push_access)->>'message' is distinct from 'Website fixture message' then
     raise exception 'Website message did not queue an Android message preview';
   end if;
+  if web_push_id is null or web_transport is distinct from 'webpush'
+    or web_payload->'keys'->>'auth' is distinct from 'tBHItJI5svbpez7KI4CCXg'
+    or public.get_mobile_chat_preview(web_push_id,web_push_access)->>'message' is distinct from 'Website fixture message' then
+    raise exception 'Website message did not queue a Web Push preview';
+  end if;
+  perform public.finish_mobile_push(web_push_id,web_sub->>'endpoint','invalid_token');
+  if exists(select 1 from dayclose.mobile_push_devices where installation=web_installation) then
+    raise exception 'Invalid Web Push token was not removed';
+  end if;
+  perform set_config('request.jwt.claim.sub',peer::text,true);
+  perform public.register_web_push(web_installation,web_sub,array['chat']);
+  perform public.register_web_push(web_installation,null,array[]::text[]);
+  if exists(select 1 from dayclose.mobile_push_devices where installation=web_installation) then
+    raise exception 'Empty Web Push kinds did not clear installation';
+  end if;
+  perform set_config('request.jwt.claim.sub',owner::text,true);
   if public.get_mobile_chat_preview(push_id,repeat('0',64)) is not null then raise exception 'Push preview accepted a wrong capability'; end if;
   if not public.reply_mobile_chat(push_id,push_access,'Android inline fixture reply') then raise exception 'Inline reply failed'; end if;
   if not public.reply_mobile_chat(push_id,push_access,'Android inline fixture reply') then raise exception 'Inline retry failed'; end if;

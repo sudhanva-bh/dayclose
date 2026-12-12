@@ -31,6 +31,8 @@ export const api = {
   devicePreferences: () => rpc<DevicePreferences>('get_device_preferences'),
   setDevicePreferences: (slot: Slot, visible: boolean, packages: string[], revision: number) =>
     rpc<void>('set_device_preferences', { target_slot: slot, share_device: visible, packages, expected_revision: revision }),
+  registerWebPush: (installation: string, subscription: PushSubscriptionJSON | null, kinds: string[]) =>
+    rpc<void>('register_web_push', { target_installation: installation, push_subscription: subscription, push_kinds: kinds }),
   saveSettings: (name: string, timezone: string, devices: Devices) =>
     rpc<void>('save_settings', { display_name: name, time_zone: timezone, device_names: devices }),
   createGroup: (name: string) => rpc<string>('create_group', { group_name: name }),

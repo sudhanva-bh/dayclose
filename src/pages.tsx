@@ -14,6 +14,8 @@ import { ActionDialog, Avatar, CheckinButton, DayControl, DeviceIcon, Empty, Not
 import { returnDestination, useReturnLink, withReturn } from './navigation'
 import { DeviceUsage, SelectedTrend, useDeviceTotals, useDeviceWeekTotals } from './sync'
 import { DeviceSettings } from './device-settings'
+import { clearWebPush } from './notifications'
+import { InstallGuideBanner, NotificationSettings } from './notification-settings'
 
 function useFeed(group: string | undefined, day: string, version = 0, interval = 0) {
   const [result, setResult] = useState<{ key: string; feed?: Feed; error?: string }>()
@@ -68,6 +70,7 @@ export function Today({ workspace, today, checkinDay, hour }: {
 
   return <>
     <PageHeading eyebrow={formatDay(today, { weekday: 'long', month: 'long', day: 'numeric' })} title={`Hi, ${firstName}.`} />
+    <InstallGuideBanner />
     <section className="hero dashboard-enter usage-hero">
       <div className="usage-date"><h2>Screen time</h2><DayControl value={day} max={today} change={value => {
         const next = new URLSearchParams(params)
@@ -425,8 +428,8 @@ function ProfileCheckin({ post, groups, refresh, openSharing }: {
   </div>
 }
 
-export function Settings({ workspace, refresh, initialName }: {
-  workspace: Workspace; refresh: () => Promise<void>; initialName?: string
+export function Settings({ workspace, refresh, initialName, userId }: {
+  workspace: Workspace; refresh: () => Promise<void>; initialName?: string; userId?: string
 }) {
   const setup = !workspace.profile
   const [name, setName] = useState(workspace.profile?.name ?? initialName ?? '')
@@ -483,11 +486,13 @@ export function Settings({ workspace, refresh, initialName }: {
       </div>
     </form>
     {!setup && <DeviceSettings devices={workspace.devices} timezone={workspace.profile!.timezone} />}
+    {!setup && userId && <NotificationSettings userId={userId} />}
     {!setup && <section className="panel settings-panel account-panel"><SectionTitle title="Account" />
       <p className="helper">Screenshot storage used · {new Intl.NumberFormat('en', { maximumFractionDigits: 1 })
         .format((workspace.storage_bytes ?? 0) / 1_000_000)} MB</p>
       <Link className="text-link" to="/groups"><Users size={16} /> Manage groups</Link>
       <button className="text-link danger-text" onClick={async () => {
+        await clearWebPush()
         const { error } = await client().auth.signOut()
         if (error) setError(message(error))
       }}><LogOut size={16} /> Sign out</button>

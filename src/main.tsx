@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router-dom'
+import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { Session } from '@supabase/supabase-js'
 import { ArrowLeft, ArrowRight, CalendarDays, House, LockKeyhole, ScanLine, Target, UserRound, Users } from 'lucide-react'
 import { api, client, localAuth, message, supabase } from './api'
+import { clearWebPush, refreshWebPush, registerServiceWorker } from './notifications'
 import { Checkin } from './checkin'
 import { ChallengeDetailPage, ChallengePresetPage, ChallengesPage } from './challenges'
 import { localClock, shiftDay } from './model'
@@ -113,6 +114,7 @@ function SignedIn({ session }: { session: Session }) {
   const [now, setNow] = useState(() => new Date())
   const [query] = useSearchParams()
   const location = useLocation()
+  const navigate = useNavigate()
   const [groupsLocation, setGroupsLocation] = useState('/groups')
   useEffect(() => {
     if (location.pathname === '/groups') setGroupsLocation(location.pathname + location.search)
@@ -124,10 +126,29 @@ function SignedIn({ session }: { session: Session }) {
     if (version === revision.current) { setWorkspace(next); setError('') }
   }, [])
   useEffect(() => {
+    void registerServiceWorker()
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'dayclose:navigate' && typeof event.data.url === 'string') {
+        navigate(event.data.url)
+      } else if (event.data?.type === 'dayclose:subscription-changed') {
+        void refreshWebPush(session.user.id).catch(() => {})
+      }
+    }
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onMessage)
+    }
+    return () => {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onMessage)
+      }
+    }
+  }, [navigate, session.user.id])
+  useEffect(() => {
     const revalidate = () => {
       if (!document.hidden) {
         setNow(new Date())
         void refresh().catch(error => setError(message(error)))
+        void refreshWebPush(session.user.id).catch(() => {})
       }
     }
     revalidate()
@@ -139,7 +160,7 @@ function SignedIn({ session }: { session: Session }) {
       window.removeEventListener('focus', revalidate)
       document.removeEventListener('visibilitychange', revalidate)
     }
-  }, [refresh, location.pathname])
+  }, [refresh, location.pathname, session.user.id])
 
   const profile = workspace?.profile
   const ready = Boolean(profile)
@@ -187,7 +208,7 @@ function SignedIn({ session }: { session: Session }) {
             <Route path="/profile" element={<Profile workspace={workspace} today={today} hour={hour} refresh={refresh} userId={session.user.id} />} />
             <Route path="/profile/:profileId" element={<ProfileRoute userId={session.user.id} today={today} />} />
             <Route path="/history" element={<Navigate to="/profile?tab=history" replace state={location.state} />} />
-            <Route path="/settings" element={<Settings workspace={workspace} refresh={refresh} />} />
+            <Route path="/settings" element={<Settings workspace={workspace} refresh={refresh} userId={session.user.id} />} />
             <Route path="/join" element={<Join refresh={refresh} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>}
@@ -198,8 +219,12 @@ function SignedIn({ session }: { session: Session }) {
 function App() {
   const [session, setSession] = useState<Session | null | undefined>(supabase ? undefined : null)
   useEffect(() => {
+    void registerServiceWorker()
     if (!supabase) return
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => setSession(session))
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') void clearWebPush(false)
+      setSession(session)
+    })
     return () => data.subscription.unsubscribe()
   }, [])
   if (session === undefined) return <main className="login-screen"><Brand /><Notice>Connecting to Dayclose…</Notice></main>

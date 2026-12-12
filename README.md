@@ -26,6 +26,23 @@ Open [the local app](http://localhost:5173). Click **Create a local test account
 2. In Supabase Auth, enable Google and configure your OAuth client. Add the callback URL shown by Supabase to the Google OAuth client. Set Supabase’s Site URL to the Netlify URL and allow redirects to the root and `/join` on that exact origin. The join route keeps the invite query parameter through sign-in.
 3. Import this repository in Netlify and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` to the hosted project’s values. Use the browser publishable key. The existing Netlify configuration builds `dist`, preserves direct links, and serves the OCR assets with the app.
 
+## PWA and Web Push notifications (iOS 16.4+ & desktop)
+
+Dayclose is installable as a Progressive Web App ([`public/manifest.webmanifest`](public/manifest.webmanifest) and [`src/sw.js`](src/sw.js)) and shares the same notification queue, reminder schedule, and capability-scoped chat previews as Android.
+
+1. Generate a VAPID keypair (`npx web-push generate-vapid-keys`).
+2. Set `VITE_VAPID_PUBLIC_KEY` in `.env.local` (for local Vite builds) and in Netlify’s environment variables.
+3. Deploy the `mobile-push` Edge Function and configure its secrets in Supabase:
+   - `MOBILE_PUSH_TRIGGER_SECRET`: random shared secret for the cron caller.
+   - `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`: keys from step 1.
+   - `VAPID_SUBJECT`: contact URI (for example `mailto:support@yourdomain.com` or `https://yourdomain.com`). Apple Push requires a valid `mailto:` or `https://` URI.
+   - Keep `FCM_SERVICE_ACCOUNT_JSON` and `FCM_PROJECT_ID` set for Android delivery.
+4. Schedule the minute cron job from [supabase/snippets/schedule_mobile_push.sql](supabase/snippets/schedule_mobile_push.sql) after storing `dayclose_mobile_push_url` and `dayclose_mobile_push_secret` in Supabase Vault.
+
+Platform notes:
+- **iOS / iPadOS**: Requires **iOS 16.4+** and installing Dayclose via Safari (**Share → Add to Home Screen**). Safari browser tabs do not expose Web Push on iOS; the installed Home Screen app uses its own isolated storage and session, so sign in after opening from the Home Screen and enable toggles under **Settings → Notifications**.
+- **Notification actions**: Tapping a notification opens the target group chat message, challenge, check-in page, or weekly recap directly. Web Notifications do not support Android’s inline lock-screen reply action.
+
 ## Check-ins and storage
 
 - Phone is the primary device slot. Tab and Laptop are optional. Report one device per screenshot. If the iPhone Screen Time screen shows “All Devices,” switch to the individual device first.
