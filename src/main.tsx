@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import type { Session } from '@supabase/supabase-js'
-import { ArrowLeft, ArrowRight, CalendarDays, Clock3, House, LockKeyhole, ScanLine, Target, UserRound, Users } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CalendarDays, House, LockKeyhole, ScanLine, Target, UserRound, Users } from 'lucide-react'
 import { api, client, localAuth, message, supabase } from './api'
 import { Checkin } from './checkin'
 import { ChallengeDetailPage, ChallengePresetPage, ChallengesPage } from './challenges'
@@ -17,7 +17,7 @@ import './dashboard.css'
 import './social.css'
 
 function Brand() {
-  return <Link to="/" className="brand"><span className="brand-icon"><Clock3 size={23} strokeWidth={2.15} /></span><span>dayclose<span>.</span></span></Link>
+  return <Link to="/" className="brand"><img className="brand-icon" src="/icons/dayclose-180.png" alt="" width={39} height={39} /><span>dayclose<span>.</span></span></Link>
 }
 
 function ProfileRoute({ userId, today }: { userId: string; today: string }) {

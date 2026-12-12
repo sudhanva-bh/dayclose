@@ -43,7 +43,7 @@ small { font-size: .8rem; }
 }
 .brand { display: inline-flex; gap: 10px; align-items: center; align-self: flex-start; font-size: 1.6rem; font-weight: 780; letter-spacing: -.09em; }
 .brand > span:last-child > span { color: #6c9253; }
-.brand-icon { display: grid; place-items: center; background: var(--forest); color: #e5f1b9; width: 39px; height: 39px; border-radius: 12px; }
+.brand-icon { display: block; width: 39px; height: 39px; flex: none; border-radius: 12px; }
 .sidebar .brand { margin-left: 11px; }
 .sidebar nav { display: grid; gap: 6px; margin-top: 49px; }
 .sidebar nav a { display: flex; align-items: center; gap: 12px; padding: 12px 14px; color: #5e695c; border-radius: 11px; font-size: .92rem; font-weight: 600; }
