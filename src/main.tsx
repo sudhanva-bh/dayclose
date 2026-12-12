@@ -195,7 +195,7 @@ function SignedIn({ session }: { session: Session }) {
       }}>Try again</button></> : !workspace ? <Notice>Loading Dayclose…</Notice>
         : !profile ? <Settings workspace={workspace} refresh={refresh} initialName={session.user.user_metadata.full_name} />
           : <Routes>
-            <Route path="/" element={<Today workspace={workspace} today={today} hour={hour} checkinDay={checkinDay} />} />
+            <Route path="/" element={<Today workspace={workspace} today={today} hour={hour} checkinDay={checkinDay} userId={session.user.id} />} />
             <Route path="/check-in" element={day
               ? <Checkin key={day} day={day} today={today} workspace={workspace} refresh={refresh} />
               : <Navigate to={`/check-in?day=${checkinDay}`} replace />} />

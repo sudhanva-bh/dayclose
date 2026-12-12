@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Bell, Download, PlusSquare, Share, Smartphone, X } from 'lucide-react'
 import { message } from './api'
 import {
   detectPushEnvironment,
   loadWebPushStatus,
   notificationOptions,
+  refreshWebPush,
   updateWebPushKinds,
   type BeforeInstallPromptEvent,
   type NotificationKind,
@@ -13,6 +15,7 @@ import {
 import { Notice, SectionTitle } from './ui'
 
 const DISMISS_KEY = 'dayclose_install_dismissed'
+const NOTIF_DISMISS_KEY = 'dayclose_notif_dismissed'
 
 function IosHomeScreenSteps() {
   return <div className="ios-guide" role="region" aria-label="Add Dayclose to your iPhone or iPad Home Screen">
@@ -31,36 +34,49 @@ function IosHomeScreenSteps() {
   </div>
 }
 
-export function InstallGuideBanner() {
+export function InstallGuideBanner({ userId }: { userId?: string }) {
   const [environment, setEnvironment] = useState(() => detectPushEnvironment())
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null)
-  const [dismissed, setDismissed] = useState(() => {
+  const [busy, setBusy] = useState(false)
+  const [promptError, setPromptError] = useState('')
+  const [enabledNotice, setEnabledNotice] = useState(false)
+  const [installDismissed, setInstallDismissed] = useState(() => {
     try {
       return window.localStorage.getItem(DISMISS_KEY) === '1'
     } catch {
       return false
     }
   })
+  const [notifDismissed, setNotifDismissed] = useState(() => {
+    try {
+      return window.localStorage.getItem(NOTIF_DISMISS_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
 
   useEffect(() => {
+    const syncEnvironment = () => setEnvironment(detectPushEnvironment())
     const onBeforeInstall = (event: Event) => {
       event.preventDefault()
       setInstallPrompt(event as BeforeInstallPromptEvent)
     }
     const onInstalled = () => {
       setInstallPrompt(null)
-      setEnvironment(detectPushEnvironment())
+      syncEnvironment()
     }
     window.addEventListener('beforeinstallprompt', onBeforeInstall)
     window.addEventListener('appinstalled', onInstalled)
+    window.addEventListener('focus', syncEnvironment)
     return () => {
       window.removeEventListener('beforeinstallprompt', onBeforeInstall)
       window.removeEventListener('appinstalled', onInstalled)
+      window.removeEventListener('focus', syncEnvironment)
     }
   }, [])
 
-  function dismiss() {
-    setDismissed(true)
+  function dismissInstall() {
+    setInstallDismissed(true)
     try {
       window.localStorage.setItem(DISMISS_KEY, '1')
     } catch {
@@ -68,11 +84,84 @@ export function InstallGuideBanner() {
     }
   }
 
-  if (dismissed || environment.standalone) return null
-  if (!environment.iosNeedsInstall && !installPrompt) return null
+  function dismissNotifications() {
+    setNotifDismissed(true)
+    try {
+      window.localStorage.setItem(NOTIF_DISMISS_KEY, '1')
+    } catch {
+      // Ignore storage errors in private browsing.
+    }
+  }
+
+  async function enableNotifications() {
+    if (!userId || busy) return
+    setBusy(true)
+    setPromptError('')
+    try {
+      const result = await updateWebPushKinds(userId, notificationOptions.map(option => option.key))
+      setEnvironment(result.environment)
+      if (result.environment.permission === 'granted') {
+        setEnabledNotice(true)
+      } else if (result.environment.permission === 'denied') {
+        setPromptError('Notifications were blocked in your browser. Enable them in site or device settings.')
+      }
+    } catch (err) {
+      setPromptError(message(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (enabledNotice) {
+    return <Notice>
+      Notifications enabled. Choose which updates you want anytime in <Link className="text-link" to="/settings#notifications">Settings</Link>.
+    </Notice>
+  }
+
+  if (!installDismissed && !environment.standalone && environment.iosNeedsInstall) {
+    return <aside className="panel install-banner dashboard-enter" aria-label="Install Dayclose">
+      <IosHomeScreenSteps />
+      <button type="button" className="icon-button install-dismiss" aria-label="Dismiss install guide" onClick={dismissInstall}>
+        <X size={16} />
+      </button>
+    </aside>
+  }
+
+  const canPromptNotifications = Boolean(
+    userId
+    && !notifDismissed
+    && !environment.iosNeedsInstall
+    && !environment.iosTooOld
+    && environment.supported
+    && environment.configured
+    && environment.permission === 'default',
+  )
+
+  if (canPromptNotifications) {
+    return <aside className="panel install-banner dashboard-enter" aria-label="Notification reminder">
+      <div className="install-banner-row">
+        <div className="ios-guide-head">
+          <Bell size={18} />
+          <div>
+            <strong>Turn on notifications</strong>
+            <p className="helper">Get notified about group messages, challenge deadlines, and your 11:30 p.m. check-in reminder.</p>
+          </div>
+        </div>
+        <button type="button" className="button secondary" disabled={busy} onClick={() => void enableNotifications()}>
+          {busy ? 'Enabling…' : 'Turn on notifications'}
+        </button>
+      </div>
+      {promptError && <Notice error>{promptError}</Notice>}
+      <button type="button" className="icon-button install-dismiss" aria-label="Dismiss notification reminder" onClick={dismissNotifications}>
+        <X size={16} />
+      </button>
+    </aside>
+  }
+
+  if (installDismissed || environment.standalone || !installPrompt) return null
 
   return <aside className="panel install-banner dashboard-enter" aria-label="Install Dayclose">
-    {environment.iosNeedsInstall ? <IosHomeScreenSteps /> : <div className="install-banner-row">
+    <div className="install-banner-row">
       <div className="ios-guide-head">
         <Download size={18} />
         <div>
@@ -86,8 +175,8 @@ export function InstallGuideBanner() {
         const choice = await installPrompt.userChoice.catch(() => null)
         if (choice?.outcome === 'accepted') setInstallPrompt(null)
       }}>Install app</button>
-    </div>}
-    <button type="button" className="icon-button install-dismiss" aria-label="Dismiss install guide" onClick={dismiss}>
+    </div>
+    <button type="button" className="icon-button install-dismiss" aria-label="Dismiss install guide" onClick={dismissInstall}>
       <X size={16} />
     </button>
   </aside>
@@ -100,6 +189,7 @@ export function NotificationSettings({ userId }: { userId: string }) {
 
   const reload = useCallback(async () => {
     try {
+      await refreshWebPush(userId).catch(() => {})
       const next = await loadWebPushStatus(userId)
       setStatus(next)
       setError('')

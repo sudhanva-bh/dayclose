@@ -76,6 +76,13 @@ test('shows contextual iOS Add to Home Screen guide and notification toggles', a
   try {
     await desktopPage.goto('/')
     await signUp(desktopPage, 'WebUser')
+    if (env.VITE_VAPID_PUBLIC_KEY) {
+      const reminder = desktopPage.getByRole('complementary', { name: 'Notification reminder' })
+      await expect(reminder).toBeVisible()
+      await expect(reminder).toContainText('11:30 p.m.')
+      await desktopPage.getByRole('button', { name: 'Dismiss notification reminder' }).click()
+      await expect(reminder).toHaveCount(0)
+    }
     await desktopPage.goto('/settings')
 
     const chatSwitch = desktopPage.getByRole('switch', { name: /Group messages/i })
@@ -84,6 +91,7 @@ test('shows contextual iOS Add to Home Screen guide and notification toggles', a
     await expect(desktopPage.getByRole('switch', { name: /Challenge reminders/i })).toBeEnabled()
     await expect(desktopPage.getByRole('switch', { name: /Challenges ending soon/i })).toBeEnabled()
     await expect(desktopPage.getByRole('switch', { name: /Daily screen-time reminder/i })).toBeEnabled()
+    await expect(desktopPage.getByText('At 11:30 p.m. if you still need to check in')).toBeVisible()
     await expect(desktopPage.getByRole('switch', { name: /Weekly recap/i })).toBeEnabled()
 
     await chatSwitch.click()

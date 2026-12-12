@@ -50,8 +50,8 @@ function useFeed(group: string | undefined, day: string, version = 0, interval =
   }, [group, day, key, interval])
   return result?.key === key ? result : { key }
 }
-export function Today({ workspace, today, checkinDay, hour }: {
-  workspace: Workspace; today: string; checkinDay: string; hour: number
+export function Today({ workspace, today, checkinDay, hour, userId }: {
+  workspace: Workspace; today: string; checkinDay: string; hour: number; userId?: string
 }) {
   const group = workspace.groups[0]
   const [params, setParams] = useSearchParams()
@@ -70,7 +70,7 @@ export function Today({ workspace, today, checkinDay, hour }: {
 
   return <>
     <PageHeading eyebrow={formatDay(today, { weekday: 'long', month: 'long', day: 'numeric' })} title={`Hi, ${firstName}.`} />
-    <InstallGuideBanner />
+    <InstallGuideBanner userId={userId} />
     <section className="hero dashboard-enter usage-hero">
       <div className="usage-date"><h2>Screen time</h2><DayControl value={day} max={today} change={value => {
         const next = new URLSearchParams(params)
