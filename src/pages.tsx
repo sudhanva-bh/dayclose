@@ -8,11 +8,12 @@ import { DeviceBreakdown, Heatmap, ProgressCard } from './insights'
 import { periodStats, screenTimeSummary } from './metrics'
 import { ProfileActivity, ProfileControls, ProfileGoals, ProfileHeader, ProfileSections, useProfileSection } from './profile-social'
 import { GroupBadges, useSocial } from './social'
-import { durationLabel, formatDay, localClock, postTotal, shiftDay, slotLabels, slots, streaks } from './model'
+import { durationLabel, formatDay, postTotal, shiftDay, slotLabels, slots, streaks } from './model'
 import type { Devices, Feed, Group, ProfilePost, Workspace } from './model'
 import { ActionDialog, Avatar, CheckinButton, DayControl, DeviceIcon, Empty, Notice, PageHeading, PostCard, SectionTitle, WeekChart } from './ui'
 import { returnDestination, useReturnLink, withReturn } from './navigation'
 import { DeviceUsage, SelectedTrend, useDeviceTotals, useDeviceWeekTotals } from './sync'
+import { DeviceSettings } from './device-settings'
 
 function useFeed(group: string | undefined, day: string, version = 0, interval = 0) {
   const [result, setResult] = useState<{ key: string; feed?: Feed; error?: string }>()
@@ -47,7 +48,6 @@ function useFeed(group: string | undefined, day: string, version = 0, interval =
   }, [group, day, key, interval])
   return result?.key === key ? result : { key }
 }
-
 export function Today({ workspace, today, checkinDay, hour }: {
   workspace: Workspace; today: string; checkinDay: string; hour: number
 }) {
@@ -82,7 +82,7 @@ export function Today({ workspace, today, checkinDay, hour }: {
     </section>
     <DeviceUsage devices={workspace.devices} totals={deviceStatus} post={selected} error={syncError} preferSync={day === today} />
     <div className="stat-grid dashboard-enter">
-      <article className="panel metric"><span className="metric-icon mint"><Clock3 size={19} /></span><div><small>Saved check-in</small><strong>{selected ? durationLabel(postTotal(selected)) : '—'}</strong></div></article>
+      <article className="panel metric"><span className="metric-icon mint"><Clock3 size={19} /></span><div><small>Saved check-in</small><strong>{selected?.entries.length ? durationLabel(postTotal(selected)) : '—'}</strong></div></article>
       <article className="panel metric"><span className="metric-icon peach"><Flame size={19} /></span><div><small>Current streak</small><strong>{streak.current} <span>{streak.current === 1 ? 'day' : 'days'}</span></strong></div></article>
       <article className="panel metric"><span className="metric-icon lilac"><Users size={19} /></span><div><small>Group checked in</small><strong>{feed ? `${feed.posts.filter(post => feed.members.some(member => member.id === post.owner_id)).length}/${feed.members.length}` : '—'}</strong></div></article>
     </div>
@@ -109,7 +109,7 @@ export function Today({ workspace, today, checkinDay, hour }: {
     </div>
     <div className="dashboard-grid insight-grid dashboard-enter">
       <WeekChart posts={workspace.posts} today={day} />
-      <Heatmap posts={workspace.posts} today={today} />
+      <Heatmap posts={workspace.posts} today={today} autoSync={slots.some(slot => deviceStatus?.[slot]?.connected)} />
     </div>
     <div className="insight-grid"><ChallengeSummary today={today} /></div>
   </>
@@ -332,6 +332,7 @@ export function Profile({ workspace, today, hour, refresh, userId }: {
   const share = new URLSearchParams(location.search).get('share')
   const section = useProfileSection()
   const profile = workspace.profile!
+  const { data: deviceStatus } = useDeviceTotals(today)
   const lastMonth = workspace.posts.filter(post => post.day >= shiftDay(today, -29) && post.day <= today).length
   return <>
     {back && <Link className="text-link back-link" to={back.to} replace><ArrowLeft size={16} /> Back to {back.label}</Link>}
@@ -350,7 +351,7 @@ export function Profile({ workspace, today, hour, refresh, userId }: {
       </section>
     </div>
     <div className="dashboard-grid history-grid">
-      <Heatmap posts={workspace.posts} today={today} />
+      <Heatmap posts={workspace.posts} today={today} autoSync={slots.some(slot => deviceStatus?.[slot]?.connected)} />
       <DeviceBreakdown posts={workspace.posts} today={today} />
     </div>
     <ProfileActivity groups={workspace.groups} today={today} /></>}
@@ -481,7 +482,7 @@ export function Settings({ workspace, refresh, initialName }: {
         {error && <Notice error>{error}</Notice>}
       </div>
     </form>
-    {!setup && <SettingsSync workspace={workspace} />}
+    {!setup && <DeviceSettings devices={workspace.devices} timezone={workspace.profile!.timezone} />}
     {!setup && <section className="panel settings-panel account-panel"><SectionTitle title="Account" />
       <p className="helper">Screenshot storage used · {new Intl.NumberFormat('en', { maximumFractionDigits: 1 })
         .format((workspace.storage_bytes ?? 0) / 1_000_000)} MB</p>
@@ -492,17 +493,4 @@ export function Settings({ workspace, refresh, initialName }: {
       }}><LogOut size={16} /> Sign out</button>
     </section>}
   </>
-}
-
-function SettingsSync({ workspace }: { workspace: Workspace }) {
-  const { data: synced, error: syncError } = useDeviceTotals(localClock(workspace.profile?.timezone ?? 'UTC').day)
-  return <section className="panel settings-panel account-panel"><SectionTitle title="Screen time sync" />
-    {syncError ? <Notice error>{syncError}</Notice> : synced ? <ul className="settings-sync-list">
-      {slots.filter(slot => workspace.devices[slot]).map(slot => <li key={slot}>
-        <DeviceIcon slot={slot} size={17} /> <strong>{workspace.devices[slot]}</strong>
-        <small>{slot === 'laptop' ? 'Manual check-ins only' : synced[slot]?.connected ? 'Connected to Android sync' : 'Not connected'}</small>
-      </li>)}
-    </ul> : <p>Checking sync status…</p>}
-    <p className="muted">Manage Usage Access, device linking and notification preferences in Dayclose on Android.</p>
-  </section>
 }

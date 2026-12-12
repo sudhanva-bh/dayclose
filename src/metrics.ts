@@ -6,10 +6,12 @@ export function periodStats(posts: Post[], today: string, days: number) {
   const previousStart = shiftDay(start, -days)
   const current = posts.filter(post => post.day >= start && post.day <= today)
   const previous = posts.filter(post => post.day >= previousStart && post.day < start)
-  const byDay = new Map(current.map(post => [post.day, postTotal(post)]))
-  const total = current.reduce((sum, post) => sum + postTotal(post), 0)
-  const average = current.length ? Math.round(total / current.length) : null
-  const previousAverage = previous.length ? Math.round(previous.reduce((sum, post) => sum + postTotal(post), 0) / previous.length) : null
+  const byDay = new Map(current.filter(post => post.entries.length).map(post => [post.day, postTotal(post)]))
+  const previousTotals = previous.filter(post => post.entries.length).map(postTotal)
+  const total = [...byDay.values()].reduce((sum, minutes) => sum + minutes, 0)
+  const average = byDay.size ? Math.round(total / byDay.size) : null
+  const previousAverage = previousTotals.length
+    ? Math.round(previousTotals.reduce((sum, minutes) => sum + minutes, 0) / previousTotals.length) : null
   const change = average !== null && previousAverage ? Math.round((average - previousAverage) / previousAverage * 100) : null
   const series = Array.from({ length: days }, (_, index) => {
     const day = shiftDay(start, index)

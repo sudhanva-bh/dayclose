@@ -72,6 +72,10 @@ declare
   individual uuid;
   personal uuid;
   checkin uuid;
+  screenshot text;
+  phone_token text := repeat('a',64);
+  phone_grant uuid := gen_random_uuid();
+  total jsonb;
 begin
   perform set_config('request.jwt.claim.sub',owner::text,true);
   perform public.save_settings('Social owner','UTC','{"phone":"Test phone"}');
@@ -85,6 +89,8 @@ begin
     insert into dayclose.checkins(owner_id,day,timezone,published_at,qualifies)
     values(owner,last_week + offset_day,'UTC',now(),true) returning id into checkin;
     insert into dayclose.checkin_scores values(owner,last_week + offset_day,120,now(),true);
+    insert into dayclose.entries(checkin_id,slot,device_name,minutes,object_key)
+    values(checkin,'phone','Test phone',120,owner||'/'||checkin||'/phone/test.jpg');
     perform public.set_checkin_groups(checkin,array[team]);
   end loop;
   if (public.weekly_recap(last_week)->>'days')::integer <> 3 then raise exception 'Recap missed check-ins'; end if;
@@ -116,6 +122,8 @@ begin
   if public.view_profile(owner)->'usage'->0 ? 'object_key' then raise exception 'Profile exposed a screenshot'; end if;
 
   insert into dayclose.checkins(owner_id,day,timezone,published_at,qualifies) values(peer,today,'UTC',now(),true) returning id into checkin;
+  insert into dayclose.entries(checkin_id,slot,device_name,minutes,object_key)
+  values(checkin,'phone','Peer phone',160,peer||'/'||checkin||'/phone/test.jpg');
   perform public.set_checkin_groups(checkin,array[team]);
   perform set_config('request.jwt.claim.sub',owner::text,true);
   insert into dayclose.checkin_scores values(owner,today,140,now(),true);
@@ -124,6 +132,8 @@ begin
   if not exists(select 1 from jsonb_array_elements(public.group_challenges(team)) item
     where item->>'id'=combined::text and (item->>'days_logged')::integer=0) then raise exception 'Private check-in counted in group'; end if;
   insert into dayclose.checkins(owner_id,day,timezone,published_at,qualifies) values(owner,today,'UTC',now(),true) returning id into checkin;
+  insert into dayclose.entries(checkin_id,slot,device_name,minutes,object_key)
+  values(checkin,'phone','Test phone',140,owner||'/'||checkin||'/phone/test.jpg');
   perform public.set_checkin_groups(checkin,array[team]);
   if not exists(select 1 from jsonb_array_elements(public.group_challenges(team)) item
     where item->>'id'=combined::text and item->>'status'='completed') then raise exception 'Combined group cap not met'; end if;
@@ -134,6 +144,51 @@ begin
   insert into dayclose.checkin_scores values(owner,today+1,299,now(),true);
   if not exists(select 1 from jsonb_array_elements(public.personal_challenges()) item
     where item->>'id'=personal::text and item->>'status'='completed') then raise exception 'Personal challenge did not complete'; end if;
+
+  screenshot := owner||'/'||checkin||'/phone/test.jpg';
+  perform public.save_settings('Social owner','UTC','{"phone":"Test phone","tab":"Test tablet"}');
+  insert into dayclose.entries(checkin_id,slot,device_name,minutes,object_key)
+  values(checkin,'tab','Test tablet',110,owner||'/'||checkin||'/tab/test.jpg');
+  perform set_config('request.jwt.claim.sub',peer::text,true);
+  if not dayclose.can_read(screenshot) then raise exception 'A group member lost access to a visible device'; end if;
+  perform set_config('request.jwt.claim.sub',owner::text,true);
+  perform public.set_device_preferences('phone',false,array['com.example.notes'],0);
+  perform public.set_device_preferences('tab',true,array['com.example.reader'],0);
+  if not dayclose.can_read(screenshot) then raise exception 'Owner lost access to a private unsynced screenshot'; end if;
+  perform set_config('request.jwt.claim.sub',peer::text,true);
+  if dayclose.can_read(screenshot) then raise exception 'A private screenshot leaked to a group member'; end if;
+  if not exists(select 1 from jsonb_array_elements(public.group_feed(team,today)->'posts') item
+    where item->>'id'=checkin::text and jsonb_array_length(item->'entries')=1 and item->'entries'->0->>'slot'='tab')
+    then raise exception 'Group feed did not apply device privacy'; end if;
+  if not exists(select 1 from jsonb_array_elements(public.view_profile(owner)->'usage') item
+    where item->>'day'=today::text and (item->>'minutes')::int=110)
+    then raise exception 'Public profile aggregate included a hidden device'; end if;
+
+  perform set_config('request.jwt.claim.sub',owner::text,true);
+  perform public.set_device_preferences('phone',true,array['com.example.notes'],1);
+  perform public.enable_android_screen_time(phone_token,today,phone_grant,'phone');
+  if dayclose.can_read(screenshot) then raise exception 'Owner still sees hidden synced screenshot'; end if;
+  if public.open_checkin(today)->>'checkin_timing' is distinct from 'not_applicable'
+    then raise exception 'Auto-sync check-in still has a timing label'; end if;
+  if public.weekly_recap(last_week)->>'average' is not null
+    then raise exception 'Private recap still included historical screenshot totals for an auto-synced device'; end if;
+  if public.get_android_productivity_config(phone_token) is distinct from
+    '{"slot":"phone","revision":1,"packages":["com.example.notes"]}'::jsonb
+    or public.get_android_productivity_config(repeat('b',64)) is not null
+    then raise exception 'Productivity configuration was not scoped to the sync token'; end if;
+  if not public.sync_android_screen_time(phone_token,jsonb_build_array(jsonb_build_object(
+    'report_day',today,'minutes',135,'productivity_minutes',40,'productivity_revision',1,
+    'estimated',false,'is_final',false,'observed_at',now())))
+    then raise exception 'Productivity upload rejected'; end if;
+  total := public.get_device_screen_time(today)->'phone';
+  if (total->>'minutes')::int is distinct from 95 or (total->>'productivity_minutes')::int is distinct from 40
+    or (total->>'productivity_pending')::boolean is distinct from false
+    or public.get_device_preferences()->'phone'->>'last_synced_at' is null
+    then raise exception 'Productivity or sync status was calculated incorrectly'; end if;
+  perform set_config('request.jwt.claim.sub',peer::text,true);
+  if dayclose.can_read(screenshot) then raise exception 'A synced screenshot leaked to a group member'; end if;
+  if public.get_device_preferences()->'phone'->'productivity_apps' is distinct from '[]'::jsonb
+    then raise exception 'Another account can read productivity apps'; end if;
 
   perform set_config('request.jwt.claim.sub',outsider::text,true);
   begin

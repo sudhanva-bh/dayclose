@@ -236,7 +236,7 @@ function SharedCheckin({ post }: { post: Post }) {
   return <details className="chat-checkin">
     <summary><span className="chat-checkin-icon"><Trophy size={16} /></span>
       <span><strong>Accomplishment</strong><small>{formatDay(post.day, { month: 'short', day: 'numeric', year: 'numeric' })}</small></span>
-      <strong>{durationLabel(postTotal(post))}</strong><ChevronDown className="checkin-chevron" size={15} />
+      <strong>{post.entries.length ? durationLabel(postTotal(post)) : '—'}</strong><ChevronDown className="checkin-chevron" size={15} />
     </summary>
     <CheckinDevices entries={post.entries} />
   </details>

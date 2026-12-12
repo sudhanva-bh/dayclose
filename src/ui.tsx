@@ -171,17 +171,18 @@ export function PostCard({ post, own = false }: { post: Post; own?: boolean }) {
   return <article className="panel post-card">
     <header className="post-head">
       <div className="person"><Avatar name={post.author} /><div><strong>{post.author}</strong><small>{formatDay(post.day, { month: 'short', day: 'numeric', year: 'numeric' })}</small></div></div>
-      <div className="post-total"><strong>{durationLabel(postTotal(post))}</strong><small>Summed device time</small></div>
+      <div className="post-total"><strong>{post.entries.length ? durationLabel(postTotal(post)) : '—'}</strong><small>Summed device time</small></div>
     </header>
     <CheckinDevices entries={post.entries} />
     {own && <footer className="post-footer">
-      <span className="tag quiet">{post.qualifies ? <><Flame size={14} /> Streak counted</> : <><Check size={14} /> Saved in history</>}</span>
+      <span className="tag quiet">{post.qualifies && post.checkin_timing !== 'not_applicable' ? <><Flame size={14} /> Streak counted</> : <><Check size={14} /> Saved in history</>}</span>
       <Link className="text-link" to={withReturn(`/check-in?day=${post.day}`, origin)}>View check-in <ArrowRight size={15} /></Link>
     </footer>}
   </article>
 }
 
 export function CheckinDevices({ entries }: { entries: Post['entries'] }) {
+  if (!entries.length) return <p className="muted">No device details to display.</p>
   return <ul className="device-list">{entries.map(entry => <li key={entry.slot}>
       <span className="device-symbol"><DeviceIcon slot={entry.slot} size={17} /></span>
       <div className="device-description"><strong>{entry.device_name}</strong><small>{slotLabels[entry.slot]}</small></div>

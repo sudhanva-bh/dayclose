@@ -257,8 +257,9 @@ export function PublicProfile({ profileId, today }: { profileId: string; today: 
         <p className="muted">Last 30 days · {profile.usage.length} check-ins{profile.usage.length > 0 && ` · ${durationLabel(Math.round(total / profile.usage.length))} average`}</p>
         <ul className="public-heatmap" aria-label="Check-in dates in the last 30 days">{dates.map(date => {
           const day = byDay.get(date)
-          const label = `${formatDay(date)} · ${day ? day.qualifies ? 'On time' : 'Saved late' : 'No check-in'}`
-          return <li key={date} title={label} className={day ? day.qualifies ? 'shade-on-time' : 'shade-saved' : 'shade-empty'}>
+          const untimed = profile.auto_sync || day?.checkin_timing === 'not_applicable'
+          const label = `${formatDay(date)} · ${day ? untimed ? 'Checked in' : day.qualifies ? 'On time' : 'Saved late' : 'No check-in'}`
+          return <li key={date} title={label} className={day ? untimed || day.qualifies ? 'shade-on-time' : 'shade-saved' : 'shade-empty'}>
             <span className="sr-only">{label}</span>
           </li>
         })}</ul>

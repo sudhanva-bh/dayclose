@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
-import type { ChallengeDetails, ChatMessage, DeviceTotals, DeviceWeekTotals, Devices, Draft, EntryInput, Feed, Workspace } from './model'
+import type { ChallengeDetails, ChatMessage, DevicePreferences, DeviceTotals, DeviceWeekTotals, Devices, Draft, EntryInput, Feed, Slot, Workspace } from './model'
 import type { AvatarStyle, BadgeRule, Challenge, ChallengeInput, Goal, GoalKind, GroupChallenge, GroupChallengeMode, VisibleProfile, WeeklyRecap } from './model'
 
 const url = import.meta.env.VITE_SUPABASE_URL
@@ -28,6 +28,9 @@ export const api = {
   workspace: () => rpc<Workspace>('workspace'),
   deviceScreenTime: (day: string) => rpc<DeviceTotals>('get_device_screen_time', { target_day: day }),
   deviceScreenTimeWeek: (weekEnd: string) => rpc<DeviceWeekTotals>('get_device_screen_time_week', { week_end: weekEnd }),
+  devicePreferences: () => rpc<DevicePreferences>('get_device_preferences'),
+  setDevicePreferences: (slot: Slot, visible: boolean, packages: string[], revision: number) =>
+    rpc<void>('set_device_preferences', { target_slot: slot, share_device: visible, packages, expected_revision: revision }),
   saveSettings: (name: string, timezone: string, devices: Devices) =>
     rpc<void>('save_settings', { display_name: name, time_zone: timezone, device_names: devices }),
   createGroup: (name: string) => rpc<string>('create_group', { group_name: name }),

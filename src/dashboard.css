@@ -107,4 +107,15 @@ progress::-moz-progress-bar { background: var(--green); border-radius: 99px; }
 .settings-sync-list { padding: 0; display: grid; gap: 9px; }
 .settings-sync-list li { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .settings-sync-list small { color: var(--muted); }
+.sync-status-card { display: grid; gap: 14px; padding: 16px; border: 1px solid #ccdcbc; border-radius: 13px; background: #f8f9f2; }
+.sync-status-head { display: flex; align-items: flex-start; gap: 11px; }
+.sync-status-head strong, .sync-status-head small, .sync-status-total strong, .sync-status-total small { display: block; }
+.sync-status-total { padding: 13px 15px; border-radius: 10px; background: var(--mint); }
+.sync-status-total strong { font-size: 1.9rem; letter-spacing: -.05em; line-height: 1.1; margin: 4px 0 3px; }
+.sync-status-links { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.sync-status-card + .upload-area { margin-top: 14px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.device-settings { margin-top: 16px; }
+.device-settings > .section-title:not(:first-child) { margin-top: 18px; }
+.device-preference { display: grid; align-items: start; gap: 8px; padding: 13px 0; border-top: 1px solid var(--line); }
+.device-preference > button { justify-self: start; }

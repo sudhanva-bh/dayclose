@@ -10,7 +10,7 @@ const weekdayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const habitLegend = [['empty', 'No check-in'], ['saved', 'Saved late'], ['on-time', 'On time']]
 const timeLegend = [['empty', 'No check-in'], ['low', 'Under 2h'], ['moderate', '2–4h'], ['high', '4–8h'], ['highest', '8h+']]
 
-export function Heatmap({ posts, today }: { posts: Post[]; today: string }) {
+export function Heatmap({ posts, today, autoSync = false }: { posts: Post[]; today: string; autoSync?: boolean }) {
   const thisMonth = today.slice(0, 7) + '-01'
   const [search, setSearch] = useSearchParams()
   const location = useLocation()
@@ -29,7 +29,8 @@ export function Heatmap({ posts, today }: { posts: Post[]; today: string }) {
   const days = calendarDays(month)
   const recorded = days.filter(day => day && postByDay.has(day)).length
   const available = days.filter(day => day && day <= today).length
-  const legend = mode === 'habit' ? habitLegend : timeLegend
+  const ignoreTiming = autoSync || posts.some(post => post.checkin_timing === 'not_applicable')
+  const legend = mode === 'time' ? timeLegend : ignoreTiming ? [['empty', 'No check-in'], ['on-time', 'Checked in']] : habitLegend
 
   return <section className="panel heatmap-panel" id="activity-heatmap">
     <SectionTitle title="Activity heatmap"><span className="spread-icon"><CalendarDays size={18} /></span></SectionTitle>
@@ -53,8 +54,9 @@ export function Heatmap({ posts, today }: { posts: Post[]; today: string }) {
         if (day > today) return <span className="heatmap-day heatmap-future" key={day} aria-label={`${formatDay(day)}, upcoming`}>{Number(day.slice(-2))}</span>
         const post = postByDay.get(day)
         const total = post ? postTotal(post) : 0
-        const label = post ? mode === 'habit' ? post.qualifies ? 'On time' : 'Saved late' : durationLabel(total) : 'No check-in'
-        const shade = !post ? 'empty' : mode === 'habit' ? post.qualifies ? 'on-time' : 'saved'
+        const label = post ? mode === 'habit' ? ignoreTiming ? 'Checked in' : post.qualifies ? 'On time' : 'Saved late'
+          : post.entries.length ? durationLabel(total) : 'No visible device total' : 'No check-in'
+        const shade = !post || (mode === 'time' && !post.entries.length) ? 'empty' : mode === 'habit' ? ignoreTiming || post.qualifies ? 'on-time' : 'saved'
           : total < 120 ? 'low' : total < 240 ? 'moderate' : total < 480 ? 'high' : 'highest'
         return <Link key={day} className={`heatmap-day shade-${shade} ${day === today ? 'heatmap-today' : ''}`}
           to={withReturn(`/check-in?day=${day}`, location.pathname + location.search + '#activity-heatmap')} title={`${formatDay(day)} · ${label}`}
@@ -94,7 +96,7 @@ export function DeviceBreakdown({ posts, today }: { posts: Post[]; today: string
   const stats = periodStats(posts, today, 7)
   return <section className="panel device-chart-panel">
     <SectionTitle title="Time by device"><span className="tag quiet">Last 7 days</span></SectionTitle>
-    {stats.count === 0 ? <Empty>Add a check-in to see where your time went.</Empty> : <>
+    {stats.average === null ? <Empty>No screenshot-based device totals this week.</Empty> : <>
       <div className="device-chart-total"><strong>{durationLabel(stats.total)}</strong><span className="muted">Summed device time</span></div>
       {stats.total > 0 && <div className="device-chart-bar" aria-hidden="true">{stats.byDevice.filter(device => device.minutes > 0).map(device =>
         <span key={device.slot} className={`device-color-${device.slot}`} style={{ width: `${device.minutes / stats.total * 100}%` }} />)}</div>}

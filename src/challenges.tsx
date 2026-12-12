@@ -63,14 +63,14 @@ function ChallengeBuilder({ today, group, memberCount = 0, onCreated, onClose }:
   const [start, setStart] = useState(today)
   const [end, setEnd] = useState(today)
   const [cap, setCap] = useState('300')
-  const [grace, setGrace] = useState(0)
+  const [grace, setGrace] = useState('0')
   const [mode, setMode] = useState<GroupChallengeMode>('combined')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const attempt = useRef<{ key: string; id: string }>(null)
   const latest = shiftDay(today, 365)
   const endLimit = shiftDay(start, 179)
-  const days = challengeDays(start, end)
+  const days = start && end && end >= start ? challengeDays(start, end) : 1
   const graceLimit = days >= 7 ? Math.min(30, days - 1) : 0
   const capLimit = 4320 * (group && mode === 'combined' ? Math.max(1, memberCount) : 1)
   const form = <form className="social-form" onSubmit={async event => {
@@ -78,7 +78,8 @@ function ChallengeBuilder({ today, group, memberCount = 0, onCreated, onClose }:
     setBusy(true)
     setError('')
     try {
-      const input: ChallengeInput = { title: title.trim(), description, start, end, cap: Number(cap), grace: Math.min(grace, graceLimit) }
+      const graceValue = graceLimit === 0 ? 0 : Math.min(Math.max(0, Number(grace) || 0), graceLimit)
+      const input: ChallengeInput = { title: title.trim(), description, start, end, cap: Number(cap), grace: graceValue }
       const key = JSON.stringify([input, mode, group?.id])
       if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() }
       const id = group ? await api.startGroupChallenge(attempt.current.id, group.id, mode, input)
@@ -94,7 +95,7 @@ function ChallengeBuilder({ today, group, memberCount = 0, onCreated, onClose }:
       const next = event.target.value
       if (!next) return
       setStart(next)
-      setEnd(shiftDay(next, days - 1))
+      setEnd(shiftDay(next, Math.min(179, Math.max(0, days - 1))))
     }} /></label>
     <label className="field">End date<input type="date" required min={start} max={endLimit} value={end}
       onChange={event => { if (event.target.value) setEnd(event.target.value) }} /></label>
@@ -103,8 +104,8 @@ function ChallengeBuilder({ today, group, memberCount = 0, onCreated, onClose }:
     </select></label>}
     <label className="field">Daily cap (minutes)<input type="number" required min={1} max={capLimit} value={cap}
       onChange={event => setCap(event.target.value)} /></label>
-    <label className="field">Grace days<input type="number" required min={0} max={graceLimit} value={Math.min(grace, graceLimit)}
-      onChange={event => setGrace(Number(event.target.value))} /></label>
+    <label className="field">Grace days<input type="number" required min={0} max={graceLimit} disabled={graceLimit === 0}
+      value={graceLimit === 0 ? '0' : grace} onChange={event => setGrace(event.target.value)} /></label>
     <p className="helper social-form-wide"><Shield size={15} /> {group
       ? 'Every current member is included. Each person’s check-in must be shared with this group.'
       : 'Saved check-ins count first, followed by finalized device totals.'} Each day needs a total. A day over the cap uses one grace day.</p>
@@ -149,7 +150,7 @@ export function ChallengesPage({ today }: { today: string }) {
 export function ChallengeSummary({ today }: { today: string }) {
   const detail = useChallengeLink()
   const { data, error } = useSocial(api.personalChallenges, 12_000)
-  const active = data?.filter(item => item.status === 'active' && item.start_day <= today && Date.parse(item.deadline) > Date.now()) ?? []
+  const active = data?.filter(item => item.status === 'active' && item.start_day <= (item.report_today ?? today) && Date.parse(item.deadline) > Date.now()) ?? []
   return <section className="panel social-panel">
     <SectionTitle title="Ongoing challenges"><Link className="text-link" to="/challenges">View challenges <ArrowRight size={15} /></Link></SectionTitle>
     {error ? <Notice error>{error}</Notice> : !data ? <Notice>Loading challenges…</Notice> :
@@ -261,7 +262,11 @@ export function ChallengeDetailPage({ today, timezone }: { today: string; timezo
         <ChallengeCalendar key={data.id} challenge={data} />
         <section className="panel challenge-detail">
           <SectionTitle title="Challenge rules" />
-          <p>{data.flexible_rules ? 'A total equal to the cap counts as within it. Each day over the cap uses one grace day.' : 'Daily totals must be below the cap.'}</p>
+          <p>{data.flexible_rules
+            ? data.grace_days > 0
+              ? `A total equal to the cap counts as within it. You can go over the cap on up to ${data.grace_days} days. Every day still needs a total.`
+              : 'A total equal to the cap counts as within it. Every day needs a total within the cap.'
+            : 'Daily totals must be below the cap.'}</p>
           <p>{groupId ? 'Counts check-ins shared with this group by all starting participants.' : data.flexible_rules
             ? 'Counts saved check-ins first, then finalized private device totals.' : 'Counts saved check-ins.'}</p>
           <p>Check-in cutoff · <time dateTime={data.deadline}>{new Intl.DateTimeFormat(undefined, {
@@ -307,7 +312,7 @@ function ChallengeCalendar({ challenge }: { challenge: ChallengeDetails }) {
         const day = shiftDay(month, number - 1)
         if (number < 1 || day < challenge.start_day || day > challenge.end_day) return <span key={index} />
         const { label, shade } = status(day)
-        return <button className={`heatmap-day shade-${shade}`} aria-pressed={selected === day}
+        return <button className={`heatmap-day shade-${shade}${day === challenge.report_today ? ' heatmap-today' : ''}`} aria-pressed={selected === day}
           key={day} type="button" aria-label={`${formatDay(day)}, ${label}`} onClick={() => setSelected(day)}>{number}</button>
       })}
     </div>

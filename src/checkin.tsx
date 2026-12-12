@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, CalendarDays, Check, Clock3, ImagePlus, LockKeyhole, ScanLine, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CalendarDays, Check, Clock3, Cloud, ImagePlus, LockKeyhole, ScanLine, Trash2 } from 'lucide-react'
 import { api, message } from './api'
 import { dateHintMatches, detectedReportDay, durationLabel, formatDay, slotLabels, slots } from './model'
 import type { DeviceTotals, Draft, EntryInput, Group, Slot, Workspace } from './model'
 import { prepareScreenshot, recognizeLocal } from './ocr'
 import { returnDestination, withReturn } from './navigation'
 import { DayControl, DeviceIcon, Notice, PageHeading, PostCard, Screenshot, SectionTitle } from './ui'
-import { useDeviceTotals } from './sync'
+import { syncStatusLabel, useDeviceTotals } from './sync'
 
 type DeviceDraft = {
   path?: string
@@ -55,7 +55,7 @@ export function Checkin({ day, today, workspace, refresh }: {
   const datedUrl = (date: string) => origin ? withReturn(checkinUrl(date, group), origin.to) : checkinUrl(date, group)
   const [draft, setDraft] = useState<Draft>()
   const [error, setError] = useState('')
-  const { data: totals } = useDeviceTotals(today)
+  const { data: totals, error: syncError } = useDeviceTotals(day)
   useEffect(() => {
     let active = true
     api.openCheckin(day).then(result => { if (active) setDraft(result) })
@@ -72,7 +72,7 @@ export function Checkin({ day, today, workspace, refresh }: {
     {error ? <Notice error>{error}</Notice> : draft
       ? draft.published_at ? <LockedCheckin draft={draft} group={group} back={origin?.to} refresh={refresh} />
         : <Editor key={draft.id} draft={draft} group={group} back={origin?.to} datedUrl={datedUrl} today={today}
-          totals={totals} workspace={workspace} refresh={refresh} />
+          totals={totals} syncError={syncError} workspace={workspace} refresh={refresh} />
       : <Notice>Opening your check-in…</Notice>}
   </>
 }
@@ -123,10 +123,10 @@ function LockedCheckin({ draft, group, back, refresh }: { draft: Draft; group?: 
   </div>
 }
 
-function Editor({ draft, group, back, datedUrl, today, totals, workspace, refresh }: {
+function Editor({ draft, group, back, datedUrl, today, totals, syncError, workspace, refresh }: {
   draft: Draft; group?: Group; back?: string; datedUrl: (day: string) => string
   today: string; workspace: Workspace; refresh: () => Promise<void>
-  totals?: DeviceTotals
+  totals?: DeviceTotals; syncError?: string
 }) {
   const navigate = useNavigate()
   const location = useLocation()
@@ -154,8 +154,9 @@ function Editor({ draft, group, back, datedUrl, today, totals, workspace, refres
   const enabled = slots.filter(slot => workspace.devices[slot] || devices[slot].path)
   const editing = devices[active]
   const synced = totals?.[active]
+  const activeSync = Boolean(synced?.connected)
   const deviceName = workspace.devices[active] ?? draft.entries.find(item => item.slot === active)?.device_name
-  const attached = enabled.filter(slot => devices[slot].path)
+  const attached = enabled.filter(slot => devices[slot].path && !totals?.[slot]?.connected)
   const total = attached.reduce((sum, slot) => sum + (deviceMinutes(devices[slot].minutes) ?? 0), 0)
   const uploading = enabled.some(slot => devices[slot].uploading)
   const ready = attached.length > 0 && attached.every(slot => deviceMinutes(devices[slot].minutes) !== null
@@ -270,12 +271,26 @@ function Editor({ draft, group, back, datedUrl, today, totals, workspace, refres
         <span className="tag quiet">{attached.length} of {enabled.length} attached</span></SectionTitle>
       <div role="group" aria-label="Choose device" className="device-tabs">{enabled.map(slot =>
         <button key={slot} className={active === slot ? 'selected' : ''} aria-pressed={active === slot} disabled={moving} onClick={() => setActive(slot)}>
-          <DeviceIcon slot={slot} size={18} /> {slotLabels[slot]} {devices[slot].path && <Check size={15} />}
+          <DeviceIcon slot={slot} size={18} /> {slotLabels[slot]} {attached.includes(slot) && <Check size={15} />}
         </button>
       )}</div>
       <div className="device-heading"><h3>{deviceName}</h3>{active === 'phone' && <span className="tag quiet">Primary</span>}
-        {synced?.connected && <span className="tag quiet">Connected to Android sync</span>}</div>
-      <div className="upload-area">
+        {activeSync && <span className="tag quiet">Connected to Android sync</span>}</div>
+      {activeSync && <div className="sync-status-card">
+        <div className="sync-status-head"><span className="spread-icon"><Cloud size={19} /></span>
+          <div><strong>Automatic screen time · Active</strong>
+            <small className="muted">Usage Access and Sync now run in Dayclose on your Android device.</small></div></div>
+        <div className="sync-status-total">
+          <small>{formatDay(draft.day, { weekday: 'short', month: 'short', day: 'numeric' })}</small>
+          <strong>{synced?.minutes != null ? durationLabel(synced.minutes) : '—'}</strong>
+          <small className="muted">{syncStatusLabel(synced) ?? 'No synced total recorded for this date yet.'}</small>
+        </div>
+        <div className="sync-status-links">
+          <Link className="text-link" to="/profile?tab=history">Review saved entries <ArrowRight size={15} /></Link>
+          <Link className="text-link" to="/settings">Sync settings</Link>
+        </div>
+      </div>}
+      {!activeSync && <div className="upload-area">
         {editing.path && <Screenshot key={editing.path} path={editing.path} label={`${deviceName} screenshot`} inline />}
         <div className="upload-copy">
           {!editing.path && <span className="upload-icon"><ImagePlus size={25} /></span>}
@@ -288,11 +303,15 @@ function Editor({ draft, group, back, datedUrl, today, totals, workspace, refres
                 if (file) void attach(active, file)
               }} />
           </label>}
-          {editing.path ? <small className="saved"><Check size={14} /> Saved to your draft</small> : <small>PNG or JPEG · Daily screen-time view</small>}
+          {editing.path ? <small className="saved"><Check size={14} /> Saved to your draft</small>
+            : <>
+              <small>PNG or JPEG · Daily screen-time view</small>
+              {(active === 'phone' || active === 'tab') && <small>On Android? Turn on automatic screen time sync in Dayclose on your device.</small>}
+            </>}
         </div>
-      </div>
+      </div>}
       {editing.error && <Notice error>{editing.error}</Notice>}
-      {editing.path && <div className="time-fields">
+      {!activeSync && editing.path && <div className="time-fields">
         <label className="field" htmlFor="screen-minutes">Screen time in minutes
           <input id="screen-minutes" type="number" min="0" max="1440" placeholder="e.g. 240" value={editing.minutes}
             disabled={busy || moving || editing.uploading} onChange={event => update(active, { minutes: event.target.value })} />
@@ -326,6 +345,9 @@ function Editor({ draft, group, back, datedUrl, today, totals, workspace, refres
       <p className="muted">{formatDay(draft.day, { weekday: 'long', month: 'long', day: 'numeric' })}</p>
       <strong className="publish-total">{attached.length ? durationLabel(total) : '—'}</strong>
       <small className="muted">Summed device time</small>
+      {syncError && <Notice error>{syncError}</Notice>}
+      {attached.length === 0 && enabled.some(slot => totals?.[slot]?.connected) &&
+        <p className="helper">Synced Android totals appear automatically on Today and in personal challenges. Attach a screenshot from an unsynced device to save a manual check-in.</p>}
       <p className="helper"><LockKeyhole size={15} /> Review the totals before saving. A saved check-in cannot be edited.</p>
       {group && <p className="helper">Sharing with {group.name} includes your screen time and screenshots.</p>}
       <button className="button primary full" disabled={!ready || uploading || busy || moving} onClick={() => void save(group)}>
@@ -334,7 +356,7 @@ function Editor({ draft, group, back, datedUrl, today, totals, workspace, refres
       {group && <button className="text-link" disabled={!ready || uploading || busy || moving}
         onClick={() => void save()}>Save to profile only</button>}
       {error && <Notice error>{error}</Notice>}
-      <p className="helper"><Clock3 size={15} /> For your streak, upload a screenshot before 1:00 a.m. the next day.</p>
+      {!slots.some(slot => totals?.[slot]?.connected) && <p className="helper"><Clock3 size={15} /> For your streak, upload a screenshot before 1:00 a.m. the next day.</p>}
       {attached.length > 0 && <div className="delete-zone">
         {confirmDelete ? <>
           <p>Discard this draft and its screenshots?</p>

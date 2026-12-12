@@ -9,7 +9,8 @@ export type Profile = Appearance & { name: string; timezone: string; profile_vis
 export type Badge = { title: string; source: string }
 export type BadgeRule = { id: string; title: string; streak_days: number }
 export type VisibleProfile = Appearance & {
-  id: string; name: string; badges: Badge[]; usage: { day: string; minutes: number; qualifies: boolean }[]
+  id: string; name: string; badges: Badge[]; auto_sync?: boolean
+  usage: { day: string; minutes: number; qualifies: boolean; checkin_timing?: CheckinTiming }[]
 }
 export type GoalKind = 'days' | 'minutes'
 export type Goal = { id: string; title: string; kind: GoalKind; target: number; start_day: string; progress: number | null }
@@ -18,9 +19,18 @@ export type WeeklyRecap = {
 }
 export type Poke = { kind: 'poke'; target_id: string; target_name: string; day: string }
 export type ChallengeInput = { title: string; description: string; start: string; end: string; cap: number; grace: number }
-export type DeviceTotal = { minutes: number | null; is_final: boolean | null; estimated: boolean | null; connected: boolean }
+export type DeviceTotal = {
+  minutes: number | null; is_final: boolean | null; estimated: boolean | null; connected: boolean
+  productivity_minutes?: number | null; productivity_pending?: boolean
+}
 export type DeviceTotals = Partial<Record<Slot, DeviceTotal>>
 export type DeviceWeekTotals = Record<string, DeviceTotals>
+export type DevicePreference = {
+  visible: boolean; connected: boolean; last_synced_at: string | null
+  productivity_apps: string[]; productivity_revision: number
+}
+export type DevicePreferences = Partial<Record<Slot, DevicePreference>>
+export type CheckinTiming = 'on_time' | 'late' | 'not_applicable'
 export type GroupChallengeMode = 'combined' | 'per_member'
 export type Challenge = {
   id: string; title: string; description: string; start_day: string; end_day: string; deadline: string; daily_cap: number
@@ -44,6 +54,7 @@ export type Post = {
   owner_id: string
   published_at: string | null
   qualifies: boolean
+  checkin_timing?: CheckinTiming
   revision: number
   entries: Entry[]
 }

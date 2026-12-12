@@ -88,18 +88,25 @@ test('profile check-ins stay private until shared and group members can chat', a
     expect(outsiderSignup).toBeNull()
     const { data: saved, error: openError } = await owner.rpc('open_checkin', { report_day: day })
     expect(openError).toBeNull()
+    const phoneGrant = randomUUID()
     const { error: connectionError } = await owner.rpc('enable_android_screen_time', {
       sync_token: randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', ''),
-      since_day: day, target_grant: randomUUID(), target_slot: 'phone',
+      since_day: day, target_grant: phoneGrant, target_slot: 'phone',
     })
     expect(connectionError).toBeNull()
     await a.goto('/')
     await expect(a.getByText('Connected to Android sync', { exact: true })).toBeVisible()
     await a.goto(`/check-in?day=${shiftDay(day, -1)}`)
     await expect(a.getByText('Connected to Android sync', { exact: true })).toBeVisible()
-    await expect(a.getByLabel('Choose Phone screenshot')).toBeEnabled()
+    await expect(a.getByText('No synced total recorded for this date yet.')).toBeVisible()
+    await expect(a.getByRole('link', { name: /Review saved entries/ })).toBeVisible()
+    await expect(a.getByLabel('Choose Phone screenshot')).toHaveCount(0)
+    await a.getByRole('button', { name: /^Tab/ }).click()
+    await expect(a.getByLabel('Choose Tab screenshot')).toBeEnabled()
     const screenshot = (saved as Draft).entries.find(entry => entry.slot === 'phone')!.object_key
     expect(screenshot).toBeTruthy()
+    expect((await owner.storage.from('checkin-screenshots').download(screenshot)).error).not.toBeNull()
+    expect((await owner.rpc('disable_android_screen_time', { target_grant: phoneGrant })).error).toBeNull()
     expect((await owner.rpc('save_checkin', { target_id: (saved as Draft).id, expected_revision: (saved as Draft).revision,
       items: (saved as Draft).entries })).error?.message).toMatch(/locked/)
     expect((await member.storage.from('checkin-screenshots').download(screenshot)).error).not.toBeNull()
@@ -322,6 +329,48 @@ test('moves a mismatched screenshot, preserves its total, and shows history in t
 
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Your progress' })).toBeVisible()
+  const { VITE_SUPABASE_URL: url, VITE_SUPABASE_PUBLISHABLE_KEY: key } = Object.fromEntries(
+    readFileSync('.env.local', 'utf-8').trim().split(/\r?\n/).map(line => {
+      const [key, ...value] = line.split('=')
+      return [key, value.join('=').replace(/^["']|["']$/g, '')]
+    }),
+  )
+  const token = await page.evaluate(() => {
+    const name = Object.keys(localStorage).find(item => item.endsWith('-auth-token'))
+    return (JSON.parse(localStorage.getItem(name!)!) as { access_token: string }).access_token
+  })
+  const ninaClient = createClient(url, key, { auth: { persistSession: false }, global: { headers: { Authorization: `Bearer ${token}` } } })
+  const syncToken = randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '')
+  expect((await ninaClient.rpc('enable_android_screen_time', {
+    sync_token: syncToken, since_day: today, target_grant: randomUUID(), target_slot: 'phone',
+  })).error).toBeNull()
+  await page.goto('/settings')
+  await expect(page.getByRole('heading', { name: 'Connected devices' })).toBeVisible()
+  await expect(page.getByText('Connected · Waiting for first sync')).toBeVisible()
+  const phonePreferences = page.getByRole('form', { name: 'My phone preferences' })
+  await phonePreferences.getByLabel('Show this device to others').uncheck()
+  await phonePreferences.getByLabel('Productivity apps').fill('com.example.notes')
+  await phonePreferences.getByRole('button', { name: 'Save device settings' }).click()
+  await expect(phonePreferences.getByText('Saved.')).toBeVisible()
+  const anonClient = createClient(url, key, { auth: { persistSession: false } })
+  const { data: syncedOk, error: syncRpcError } = await anonClient.rpc('sync_android_screen_time', {
+    sync_token: syncToken,
+    totals: [{ report_day: today, minutes: 160, productivity_minutes: 25, productivity_revision: 1,
+      is_final: false, estimated: false, observed_at: new Date().toISOString() }],
+  })
+  expect(syncRpcError).toBeNull()
+  expect(syncedOk).toBe(true)
+  await page.goto('/')
+  await expect(page.locator('.usage-total')).toHaveText('2h 15m')
+  await expect(page.getByText(/Synced from Android/)).toBeVisible()
+  await expect(page.locator('.device-usage')).toContainText('2h 15m')
+  await expect(page.locator('.device-usage')).toContainText('Productivity')
+  await expect(page.locator('.device-usage')).toContainText('25m')
+  await page.goto(`/check-in?day=${today}`)
+  await expect(page.getByText('Automatic screen time · Active')).toBeVisible()
+  await expect(page.locator('.sync-status-total')).toContainText('2h 15m')
+  await expect(page.getByLabel('Choose Phone screenshot')).toHaveCount(0)
+  await page.goto('/')
   await page.getByRole('button', { name: '30 days' }).click()
   await expect(page.getByLabel('Screen time over the last 30 days')).toBeVisible()
   await page.getByLabel('Screen time over the last 30 days').getByRole('link').first().click()

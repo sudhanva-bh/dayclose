@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import { Link } from 'react-router-dom'
-import { Cloud } from 'lucide-react'
+import { BriefcaseBusiness, Cloud } from 'lucide-react'
 import { api } from './api'
 import { deviceReading, screenTimeSummary } from './metrics'
 import { durationLabel, formatDay, shiftDay, slots } from './model'
@@ -20,6 +20,7 @@ export function useDeviceWeekTotals(weekEnd: string) {
 }
 
 export function syncStatusLabel(entry: DeviceTotal | undefined) {
+  if (entry?.productivity_pending) return 'Waiting for productivity settings to sync'
   if (entry?.minutes == null) return null
   return `${entry.is_final ? 'Synced total' : 'Synced so far'}${entry.estimated ? ' · Estimated' : ''}`
 }
@@ -27,6 +28,7 @@ export function syncStatusLabel(entry: DeviceTotal | undefined) {
 export function DeviceUsage({ devices, totals, post, error, preferSync }: {
   devices: Devices; totals?: DeviceTotals; post?: Post; error?: string; preferSync: boolean
 }) {
+  const productivity = slots.reduce((sum, slot) => sum + (totals?.[slot]?.productivity_minutes ?? 0), 0)
   return <section className="panel device-usage">
     <SectionTitle title="Screen time by device" />
     {error && <Notice error>{error}</Notice>}
@@ -44,7 +46,13 @@ export function DeviceUsage({ devices, totals, post, error, preferSync }: {
         <strong>{reading ? durationLabel(reading.minutes) : '—'}</strong>
         {connected && <Cloud size={18} aria-hidden />}
       </li>
-    })}</ul>
+    })}
+      {productivity > 0 && <li>
+        <span className="spread-icon"><BriefcaseBusiness size={19} /></span>
+        <span><strong>Productivity</strong><small className="muted">Excluded from screen time</small></span>
+        <strong>{durationLabel(productivity)}</strong>
+      </li>}
+    </ul>
   </section>
 }
 
