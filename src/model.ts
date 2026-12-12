@@ -20,6 +20,7 @@ export type Poke = { kind: 'poke'; target_id: string; target_name: string; day: 
 export type ChallengeInput = { title: string; description: string; start: string; end: string; cap: number; grace: number }
 export type DeviceTotal = { minutes: number | null; is_final: boolean | null; estimated: boolean | null; connected: boolean }
 export type DeviceTotals = Partial<Record<Slot, DeviceTotal>>
+export type DeviceWeekTotals = Record<string, DeviceTotals>
 export type GroupChallengeMode = 'combined' | 'per_member'
 export type Challenge = {
   id: string; title: string; description: string; start_day: string; end_day: string; deadline: string; daily_cap: number

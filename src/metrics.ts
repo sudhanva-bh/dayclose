@@ -1,5 +1,5 @@
 import { postTotal, shiftDay, slots } from './model.ts'
-import type { Post } from './model.ts'
+import type { DeviceTotal, DeviceTotals, Entry, Post } from './model.ts'
 
 export function periodStats(posts: Post[], today: string, days: number) {
   const start = shiftDay(today, 1 - days)
@@ -40,4 +40,26 @@ export function calendarDays(month: string) {
     const offset = index - trailing
     return offset >= 0 && offset < days ? shiftDay(month, offset) : null
   })
+}
+
+export function deviceReading(saved: Entry | undefined, synced: DeviceTotal | undefined, preferSync: boolean) {
+  if (synced?.minutes != null && (preferSync || !saved)) {
+    return { minutes: synced.minutes, source: 'sync' as const, final: synced.is_final === true, estimated: synced.estimated === true }
+  }
+  if (saved) return { minutes: saved.minutes, source: 'check-in' as const, final: true, estimated: false }
+  return null
+}
+
+export function screenTimeSummary(post: Post | undefined, totals: DeviceTotals | undefined, preferSync: boolean) {
+  const readings = slots.flatMap(slot => {
+    const entry = deviceReading(post?.entries.find(item => item.slot === slot), totals?.[slot], preferSync)
+    return entry ? [entry] : []
+  })
+  const hasSync = readings.some(entry => entry.source === 'sync')
+  const hasCheckIn = readings.some(entry => entry.source === 'check-in')
+  const minutes = readings.length ? readings.reduce((sum, entry) => sum + entry.minutes, 0) : null
+  const source = hasSync && hasCheckIn ? 'Android sync and saved check-in'
+    : hasSync ? 'Synced from Android' : hasCheckIn ? 'Saved check-in' : 'No screen time recorded'
+  const status = [source, readings.some(entry => !entry.final) && 'So far', readings.some(entry => entry.estimated) && 'Estimated']
+  return { minutes, label: status.filter(Boolean).join(' · ') }
 }

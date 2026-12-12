@@ -5,14 +5,14 @@ import { api, client, message } from './api'
 import { ChallengeSummary, GroupChallenges } from './challenges'
 import { GroupChat } from './chat'
 import { DeviceBreakdown, Heatmap, ProgressCard } from './insights'
-import { periodStats } from './metrics'
+import { periodStats, screenTimeSummary } from './metrics'
 import { ProfileActivity, ProfileControls, ProfileGoals, ProfileHeader, ProfileSections, useProfileSection } from './profile-social'
 import { GroupBadges, useSocial } from './social'
 import { durationLabel, formatDay, localClock, postTotal, shiftDay, slotLabels, slots, streaks } from './model'
 import type { Devices, Feed, Group, ProfilePost, Workspace } from './model'
 import { ActionDialog, Avatar, CheckinButton, DayControl, DeviceIcon, Empty, Notice, PageHeading, PostCard, SectionTitle, WeekChart } from './ui'
 import { returnDestination, useReturnLink, withReturn } from './navigation'
-import { DeviceUsage, SelectedTrend, useDeviceTotals } from './sync'
+import { DeviceUsage, SelectedTrend, useDeviceTotals, useDeviceWeekTotals } from './sync'
 
 function useFeed(group: string | undefined, day: string, version = 0, interval = 0) {
   const [result, setResult] = useState<{ key: string; feed?: Feed; error?: string }>()
@@ -58,8 +58,9 @@ export function Today({ workspace, today, checkinDay, hour }: {
   const reportingDay = day === today ? checkinDay : day
   const current = workspace.posts.find(post => post.day === reportingDay)
   const { feed, error } = useFeed(group?.id, day, 0, 12_000)
-  const { data: deviceStatus, error: syncError } = useDeviceTotals(today)
-  const total = selected ? postTotal(selected) : null
+  const { data: weekTotals, error: syncError } = useDeviceWeekTotals(day)
+  const deviceStatus = weekTotals?.[day]
+  const { minutes: total, label: totalSummary } = screenTimeSummary(selected, deviceStatus, day === today)
   const checkin = useReturnLink(`/check-in?day=${reportingDay}`)
   const streak = streaks(workspace.posts, today, hour)
   const weekly = periodStats(workspace.posts, today, 7)
@@ -75,11 +76,11 @@ export function Today({ workspace, today, checkinDay, hour }: {
         setParams(next, { replace: true })
       }} /></div>
       <strong className="usage-total">{total == null ? '—' : durationLabel(total)}</strong>
-      <p>{total == null ? 'No check-in saved for this date' : 'Saved check-in · Across devices'}</p>
-      <SelectedTrend posts={workspace.posts} day={day} today={today} origin={`/${params.size ? '?' + params : ''}`} />
+      <p>{totalSummary}</p>
+      <SelectedTrend posts={workspace.posts} weekTotals={weekTotals} day={day} today={today} origin={`/${params.size ? '?' + params : ''}`} />
       <Link className="button hero-button" to={checkin}>{current ? 'Review check-in' : 'Start check-in'} <ArrowRight size={18} /></Link>
     </section>
-    <DeviceUsage devices={workspace.devices} totals={deviceStatus} post={selected} error={syncError} />
+    <DeviceUsage devices={workspace.devices} totals={deviceStatus} post={selected} error={syncError} preferSync={day === today} />
     <div className="stat-grid dashboard-enter">
       <article className="panel metric"><span className="metric-icon mint"><Clock3 size={19} /></span><div><small>Saved check-in</small><strong>{selected ? durationLabel(postTotal(selected)) : '—'}</strong></div></article>
       <article className="panel metric"><span className="metric-icon peach"><Flame size={19} /></span><div><small>Current streak</small><strong>{streak.current} <span>{streak.current === 1 ? 'day' : 'days'}</span></strong></div></article>
@@ -434,7 +435,6 @@ export function Settings({ workspace, refresh, initialName }: {
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
   const timezones = [...new Set([timezone, 'UTC', 'Asia/Kolkata', ...(Intl.supportedValuesOf?.('timeZone') ?? [])])].sort()
-  const { data: synced, error: syncError } = useDeviceTotals(localClock(workspace.profile?.timezone ?? 'UTC').day)
 
   return <>
     {!setup && <Link className="text-link back-link" to="/profile"><ArrowLeft size={16} /> Back to profile</Link>}
@@ -481,15 +481,7 @@ export function Settings({ workspace, refresh, initialName }: {
         {error && <Notice error>{error}</Notice>}
       </div>
     </form>
-    {!setup && <section className="panel settings-panel account-panel"><SectionTitle title="Screen time sync" />
-      {syncError ? <Notice error>{syncError}</Notice> : synced ? <ul className="settings-sync-list">
-        {slots.filter(slot => workspace.devices[slot]).map(slot => <li key={slot}>
-          <DeviceIcon slot={slot} size={17} /> <strong>{workspace.devices[slot]}</strong>
-          <small>{synced[slot]?.connected ? 'Connected to Android sync' : 'Not connected'}</small>
-        </li>)}
-      </ul> : <p>Checking sync status…</p>}
-      <p className="muted">Manage Usage Access, device linking and notification preferences in Dayclose on Android.</p>
-    </section>}
+    {!setup && <SettingsSync workspace={workspace} />}
     {!setup && <section className="panel settings-panel account-panel"><SectionTitle title="Account" />
       <p className="helper">Screenshot storage used · {new Intl.NumberFormat('en', { maximumFractionDigits: 1 })
         .format((workspace.storage_bytes ?? 0) / 1_000_000)} MB</p>
@@ -500,4 +492,17 @@ export function Settings({ workspace, refresh, initialName }: {
       }}><LogOut size={16} /> Sign out</button>
     </section>}
   </>
+}
+
+function SettingsSync({ workspace }: { workspace: Workspace }) {
+  const { data: synced, error: syncError } = useDeviceTotals(localClock(workspace.profile?.timezone ?? 'UTC').day)
+  return <section className="panel settings-panel account-panel"><SectionTitle title="Screen time sync" />
+    {syncError ? <Notice error>{syncError}</Notice> : synced ? <ul className="settings-sync-list">
+      {slots.filter(slot => workspace.devices[slot]).map(slot => <li key={slot}>
+        <DeviceIcon slot={slot} size={17} /> <strong>{workspace.devices[slot]}</strong>
+        <small>{slot === 'laptop' ? 'Manual check-ins only' : synced[slot]?.connected ? 'Connected to Android sync' : 'Not connected'}</small>
+      </li>)}
+    </ul> : <p>Checking sync status…</p>}
+    <p className="muted">Manage Usage Access, device linking and notification preferences in Dayclose on Android.</p>
+  </section>
 }

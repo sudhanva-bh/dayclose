@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { dateHintMatches, detectedReportDay, localClock, streaks } from '../src/model.ts'
-import { calendarDays, checkinProgress, periodStats } from '../src/metrics.ts'
+import { calendarDays, checkinProgress, periodStats, screenTimeSummary } from '../src/metrics.ts'
 import type { Post } from '../src/model.ts'
 import { duration, parseRecognition } from '../src/ocr-parser.ts'
 import type { OcrLine } from '../src/ocr-parser.ts'
@@ -81,4 +81,20 @@ test('keeps the streak open for yesterday until 1 a.m. in the chosen timezone', 
   assert.deepEqual(streaks(posts, before.day, before.hour), { current: 2, longest: 2 })
   assert.deepEqual(streaks(posts, cutoff.day, cutoff.hour), { current: 0, longest: 2 })
   assert.deepEqual(streaks([{ day: '2026-12-10', qualifies: true }, ...posts], cutoff.day, cutoff.hour), { current: 1, longest: 2 })
+})
+
+test('shows the latest phone and tablet totals without counting a saved phone entry twice', () => {
+  assert.deepEqual(screenTimeSummary(undefined, {
+    phone: { minutes: null, is_final: null, estimated: null, connected: true },
+  }, true), { minutes: null, label: 'No screen time recorded' })
+  const totals = {
+    phone: { minutes: 132, is_final: false, estimated: false, connected: true },
+    tab: { minutes: 38, is_final: true, estimated: true, connected: true },
+  }
+  const saved = { entries: [{ slot: 'phone', minutes: 60, device_name: 'Phone', object_key: 'phone.jpg' }] } as Post
+  assert.deepEqual(screenTimeSummary(saved, totals, true), { minutes: 170, label: 'Synced from Android · So far · Estimated' })
+  assert.deepEqual(screenTimeSummary(saved, totals, false), { minutes: 98, label: 'Android sync and saved check-in · Estimated' })
+  assert.deepEqual(screenTimeSummary(undefined, {
+    phone: { minutes: 0, is_final: true, estimated: false, connected: true },
+  }, true), { minutes: 0, label: 'Synced from Android' })
 })
