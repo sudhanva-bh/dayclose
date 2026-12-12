@@ -87,6 +87,10 @@ test('shows contextual iOS Add to Home Screen guide and notification toggles', a
 
     const chatSwitch = desktopPage.getByRole('switch', { name: /Group messages/i })
     await expect(chatSwitch).toBeEnabled()
+    const switchBox = await chatSwitch.boundingBox()
+    expect(switchBox).not.toBeNull()
+    expect(switchBox!.width).toBeGreaterThanOrEqual(42)
+    expect(switchBox!.height).toBeGreaterThanOrEqual(24)
     await expect(desktopPage.getByRole('switch', { name: /Device sync/i })).toBeEnabled()
     await expect(desktopPage.getByRole('switch', { name: /Challenge reminders/i })).toBeEnabled()
     await expect(desktopPage.getByRole('switch', { name: /Challenges ending soon/i })).toBeEnabled()
@@ -100,5 +104,44 @@ test('shows contextual iOS Add to Home Screen guide and notification toggles', a
     await expect(desktopPage.getByRole('switch', { name: /Group messages/i })).toBeChecked()
   } finally {
     await desktopContext.close()
+  }
+
+  const mobileContext = await browser.newContext({
+    baseURL,
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  })
+  const mobilePage = await mobileContext.newPage()
+  try {
+    await mobilePage.goto('/')
+    await signUp(mobilePage, 'MobileChat')
+    await mobilePage.goto('/groups')
+    await mobilePage.getByRole('button', { name: 'New group' }).click()
+    await mobilePage.getByLabel('Group name').fill('Evening crew')
+    await mobilePage.getByRole('button', { name: 'Create group' }).click()
+
+    await mobilePage.getByRole('button', { name: 'Back to chats' }).click()
+    await expect(mobilePage.locator('.groups-inbox.conversation-open')).toHaveCount(0)
+
+    await mobilePage.getByRole('navigation', { name: 'Your groups' }).getByRole('button', { name: /Evening crew/ }).click()
+    const inbox = mobilePage.locator('.groups-inbox.conversation-open')
+    await expect(inbox).toBeVisible()
+    const box = await inbox.boundingBox()
+    expect(box).not.toBeNull()
+    expect(box!.width).toBe(390)
+    expect(box!.height).toBe(844)
+
+    await mobilePage.getByLabel('Message', { exact: true }).fill('First message')
+    await mobilePage.getByRole('button', { name: 'Send', exact: true }).click()
+    await mobilePage.getByLabel('Message', { exact: true }).fill('Second message')
+    await mobilePage.getByRole('button', { name: 'Send', exact: true }).click()
+
+    const transcript = mobilePage.getByRole('log')
+    await expect(transcript.locator('.chat-day-divider')).toHaveText('Today')
+    await expect(transcript.locator('.chat-message.group-start')).toHaveCount(1)
+    await expect(transcript.locator('.chat-message.group-continued')).toHaveCount(1)
+  } finally {
+    await mobileContext.close()
   }
 })

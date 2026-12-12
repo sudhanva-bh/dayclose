@@ -10,8 +10,27 @@ import { useReturnLink, withReturn } from './navigation'
 
 const pageSize = 50
 const refreshMs = 4_000
-const messageTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+const groupGapMs = 5 * 60_000
+const messageTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+const dayDividerFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
 type ChatAction = 'poke' | 'duel'
+
+function localDayKey(iso: string) {
+  const d = new Date(iso)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+function formatDayDivider(iso: string) {
+  const date = new Date(iso)
+  const key = localDayKey(iso)
+  const now = new Date()
+  const todayKey = localDayKey(now.toISOString())
+  const yesterday = new Date(now)
+  yesterday.setDate(now.getDate() - 1)
+  if (key === todayKey) return 'Today'
+  if (key === localDayKey(yesterday.toISOString())) return 'Yesterday'
+  return dayDividerFormat.format(date)
+}
 
 export function GroupChat({ groupId, userId, today, members = [], onActivity }: {
   groupId: string; userId: string; today: string; members?: Member[]; onActivity: () => void
@@ -162,35 +181,104 @@ export function GroupChat({ groupId, userId, today, members = [], onActivity }: 
     {loadError ? <Notice error>{loadError}</Notice> : !messages ? <Notice>Loading messages…</Notice> :
       messages.length === 0 ? <Empty>{before ? 'No earlier messages.' : 'No messages yet. Say hello or share a check-in from your profile.'}</Empty> :
         <div className="chat-messages">
-          {messages.map(item => <div className={`chat-message ${item.accomplishment ? 'accomplishment-message' : ''} ${item.sender_id === userId ? 'own-message' : ''}`}
-            id={`message-${item.id}`} tabIndex={-1} key={item.id}>
-            <Link className="chat-avatar-link" to={withReturn(`/profile/${item.sender_id}`, pathname + search)} aria-label={`View ${item.author}’s profile`}>
-              <Avatar name={item.author} appearance={item} />
-            </Link>
-            <div className="chat-content">
-              <div className="chat-byline"><Link to={withReturn(`/profile/${item.sender_id}`, pathname + search)}><strong>{item.author}</strong></Link><time dateTime={item.created_at}>{messageTime.format(new Date(item.created_at))}</time>
-                {(!item.activity && item.body || item.accomplishment) && <button type="button" className="text-link chat-reply-action"
-                  aria-label={`Reply to ${item.author}’s message`} onClick={() => {
-                    setReply({ id: item.id, author: item.author, preview: item.accomplishment ? 'Shared an accomplishment' : item.body!.slice(0, 160) })
-                    composer.current?.focus()
-                  }}><Reply size={14} /></button>}
+          {messages.map((item, index) => {
+            const prev = index > 0 ? messages[index - 1] : undefined
+            const next = index < messages.length - 1 ? messages[index + 1] : undefined
+            const dayKey = localDayKey(item.created_at)
+            const prevDayKey = prev ? localDayKey(prev.created_at) : ''
+            const nextDayKey = next ? localDayKey(next.created_at) : ''
+            const newDay = dayKey !== prevDayKey
+
+            const own = item.sender_id === userId && !item.accomplishment
+            const isCard = Boolean(item.accomplishment || item.activity)
+            const prevOwn = prev ? (prev.sender_id === userId && !prev.accomplishment) : false
+            const nextOwn = next ? (next.sender_id === userId && !next.accomplishment) : false
+            const samePrev = Boolean(
+              prev
+              && !newDay
+              && prev.sender_id === item.sender_id
+              && prevOwn === own
+              && !prev.activity
+              && !item.activity
+              && (Date.parse(item.created_at) - Date.parse(prev.created_at)) <= groupGapMs,
+            )
+            const sameNext = Boolean(
+              next
+              && nextDayKey === dayKey
+              && next.sender_id === item.sender_id
+              && nextOwn === own
+              && !next.activity
+              && !item.activity
+              && (Date.parse(next.created_at) - Date.parse(item.created_at)) <= groupGapMs,
+            )
+
+            const startsGroup = !samePrev
+            const endsGroup = !sameNext
+            const canReply = Boolean((!item.activity && item.body) || item.accomplishment)
+            const replyButton = canReply && <button
+              type="button"
+              className="icon-button chat-reply-action"
+              aria-label={`Reply to ${item.author}’s message`}
+              title="Reply"
+              onClick={() => {
+                setReply({ id: item.id, author: item.author, preview: item.accomplishment ? 'Shared an accomplishment' : item.body!.slice(0, 160) })
+                composer.current?.focus()
+              }}
+            ><Reply size={14} /></button>
+
+            const timeStamp = <time className="chat-time" dateTime={item.created_at} title={new Date(item.created_at).toLocaleString()}>
+              {messageTime.format(new Date(item.created_at))}
+            </time>
+
+            return <div key={item.id} className="chat-entry-wrap">
+              {newDay && <div className="chat-day-divider"><span>{formatDayDivider(item.created_at)}</span></div>}
+              <div
+                className={`chat-message ${item.accomplishment ? 'accomplishment-message' : ''} ${own ? 'own-message' : ''} ${startsGroup ? 'group-start' : 'group-continued'} ${endsGroup ? 'group-end' : ''}`}
+                id={`message-${item.id}`}
+                tabIndex={-1}
+              >
+                {!own && (startsGroup ? (
+                  <Link className="chat-avatar-link" to={withReturn(`/profile/${item.sender_id}`, pathname + search)} aria-label={`View ${item.author}’s profile`}>
+                    <Avatar name={item.author} appearance={item} />
+                  </Link>
+                ) : <span className="chat-avatar-spacer" aria-hidden="true" />)}
+                <div className="chat-content">
+                  <div className="chat-bubble-row">
+                    {own && replyButton}
+                    {isCard ? <div className="chat-card-box">
+                      {!own && startsGroup && <div className="chat-sender-row">
+                        <Link className="chat-sender-name" to={withReturn(`/profile/${item.sender_id}`, pathname + search)}>{item.author}</Link>
+                      </div>}
+                      {item.reply && <blockquote className="chat-quote"><strong>{item.reply.author}</strong><p>{item.reply.preview}</p></blockquote>}
+                      {item.accomplishment ? <SharedCheckin post={item.accomplishment} />
+                        : item.activity?.kind === 'poke' ? <PokeNote day={item.activity.day} targetId={item.activity.target_id} name={item.activity.target_name} viewer={userId} groupId={groupId} />
+                        : item.activity?.kind === 'group_challenge' ? <div className="chat-event"><Trophy size={16} /><div>
+                          <strong>{item.activity.title}</strong>
+                          <Link className="text-link" to={`/groups?id=${groupId}&view=challenges`}>View group challenge</Link>
+                        </div></div>
+                        : item.activity?.kind === 'recap' ? <details className="chat-checkin chat-recap">
+                          <summary><span className="chat-checkin-icon"><Trophy size={16} /></span><span><strong>Weekly recap</strong></span>
+                            <ChevronDown className="checkin-chevron" size={15} /></summary>
+                          <RecapSummary recap={item.activity} />
+                        </details>
+                          : item.activity?.kind === 'duel' ? <DuelNote duel={item.activity} userId={userId} today={today} onRespond={showLatest} /> : null}
+                      <div className="chat-card-meta">{timeStamp}</div>
+                    </div> : <div className="chat-bubble">
+                      {!own && startsGroup && <div className="chat-sender-row">
+                        <Link className="chat-sender-name" to={withReturn(`/profile/${item.sender_id}`, pathname + search)}>{item.author}</Link>
+                      </div>}
+                      {item.reply && <blockquote className="chat-quote"><strong>{item.reply.author}</strong><p>{item.reply.preview}</p></blockquote>}
+                      <div className="chat-bubble-body">
+                        <span className="chat-bubble-text">{item.body}</span>
+                        {timeStamp}
+                      </div>
+                    </div>}
+                    {!own && replyButton}
+                  </div>
+                </div>
               </div>
-              {item.reply && <blockquote className="chat-quote"><strong>{item.reply.author}</strong><p>{item.reply.preview}</p></blockquote>}
-              {item.accomplishment ? <SharedCheckin post={item.accomplishment} />
-                : item.activity?.kind === 'poke' ? <PokeNote day={item.activity.day} targetId={item.activity.target_id} name={item.activity.target_name} viewer={userId} groupId={groupId} />
-                : item.activity?.kind === 'group_challenge' ? <div className="chat-event"><Trophy size={16} /><div>
-                  <strong>{item.activity.title}</strong>
-                  <Link className="text-link" to={`/groups?id=${groupId}&view=challenges`}>View group challenge</Link>
-                </div></div>
-                : item.activity?.kind === 'recap' ? <details className="chat-checkin chat-recap">
-                  <summary><span className="chat-checkin-icon"><Trophy size={16} /></span><span><strong>Weekly recap</strong></span>
-                    <ChevronDown className="checkin-chevron" size={15} /></summary>
-                  <RecapSummary recap={item.activity} />
-                </details>
-                  : item.activity?.kind === 'duel' ? <DuelNote duel={item.activity} userId={userId} today={today} onRespond={showLatest} />
-                    : <p className="chat-bubble">{item.body}</p>}
             </div>
-          </div>)}
+          })}
         </div>}
     </div>
     <div className="chat-dock">

@@ -135,17 +135,18 @@ progress::-moz-progress-bar { background: var(--green); border-radius: 99px; }
 .notification-option > span { display: grid; gap: 2px; min-width: 0; }
 .notification-option strong { font-size: .92rem; }
 .notification-option small { color: var(--muted); font-size: .8rem; line-height: 1.35; }
-.switch-input {
+input[type=checkbox].switch-input {
   appearance: none; -webkit-appearance: none; position: relative; flex-shrink: 0;
-  width: 44px; height: 26px; border-radius: 99px; background: #d6dccf; border: 1px solid #c3cbb9;
+  width: 44px; height: 26px; min-width: 44px; min-height: 26px; padding: 0; margin: 0;
+  border-radius: 99px; background: #d6dccf; border: 1px solid #c3cbb9;
   transition: background-color .16s ease, border-color .16s ease;
 }
-.switch-input::after {
+input[type=checkbox].switch-input::after {
   content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px;
   border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #10201933; transition: transform .16s ease;
 }
-.switch-input:checked { background: var(--green); border-color: var(--green); }
-.switch-input:checked::after { transform: translateX(18px); }
+input[type=checkbox].switch-input:checked { background: var(--green); border-color: var(--green); }
+input[type=checkbox].switch-input:checked::after { transform: translateX(18px); }
 .ios-guide { display: grid; gap: 11px; padding: 14px; border: 1px solid #ccdcbc; border-radius: 13px; background: #f8f9f2; }
 .ios-guide-head { display: flex; align-items: flex-start; gap: 10px; color: var(--ink); }
 .ios-guide-head svg { color: var(--green); margin-top: 2px; }
