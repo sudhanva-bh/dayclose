@@ -5,7 +5,7 @@ export const notificationOptions = [
   { key: 'sync', title: 'Device sync', description: 'When a device uploads private screen time' },
   { key: 'challenge', title: 'Challenge reminders', description: 'On the day a challenge starts' },
   { key: 'deadline', title: 'Challenges ending soon', description: 'One hour before the deadline' },
-  { key: 'checkin', title: 'Daily screen-time reminder', description: 'At 8 p.m. if you still need to check in' },
+  { key: 'checkin', title: 'Daily screen-time reminder', description: 'At 11:30 p.m. if you still need to check in' },
   { key: 'recap', title: 'Weekly recap', description: 'On Mondays when you logged time the previous week' },
 ] as const
 
